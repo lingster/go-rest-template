@@ -19,7 +19,7 @@ x-hardened: &hardened
 services:
   postgres:
     <<: *hardened
-    image: postgres:16.16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+    image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     # Run as the image's postgres user from the start: no root entrypoint, so no capabilities needed.
     user: "999:999"
     environment:
