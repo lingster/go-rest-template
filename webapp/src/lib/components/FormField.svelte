@@ -24,7 +24,7 @@
 </script>
 
 <div>
-	<label for={id} class="block text-sm font-medium">{label}</label>
+	<label for={id} class="block text-sm font-medium text-text">{label}</label>
 	<div class="relative mt-1">
 		<input
 			{id}
@@ -32,9 +32,7 @@
 			bind:value
 			aria-invalid={error ? 'true' : undefined}
 			aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
-			class="block w-full rounded-md border-0 bg-white px-3 py-2 text-sm shadow-xs ring-1 placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-600 focus:outline-none disabled:opacity-60 dark:bg-slate-800 dark:focus:ring-indigo-400 {error
-				? 'ring-red-500'
-				: 'ring-slate-300 dark:ring-slate-600'} {trailing ? 'pr-16' : ''}"
+			class="field-control {trailing ? 'pr-16' : ''}"
 			{...rest}
 		/>
 		{#if trailing}
@@ -42,8 +40,8 @@
 		{/if}
 	</div>
 	{#if error}
-		<p id="{id}-error" class="mt-1 text-sm text-red-600 dark:text-red-400">{error}</p>
+		<p id="{id}-error" class="mt-1 text-sm text-danger-text">{error}</p>
 	{:else if hint}
-		<p id="{id}-hint" class="mt-1 text-xs text-slate-500 dark:text-slate-400">{hint}</p>
+		<p id="{id}-hint" class="mt-1 text-xs text-muted">{hint}</p>
 	{/if}
 </div>

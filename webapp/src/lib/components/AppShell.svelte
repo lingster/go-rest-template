@@ -6,6 +6,7 @@
 	import { page } from '$app/state';
 	import { session } from '../stores/session.svelte.ts';
 	import Button from './Button.svelte';
+	import NavMenu from './NavMenu.svelte';
 
 	interface Props {
 		requireAdmin?: boolean;
@@ -44,31 +45,24 @@
 </script>
 
 {#if allowed}
-	<header class="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-		<div class="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-			<a href={resolve('/(app)/dashboard')} class="font-semibold">SaaS Starter</a>
-			<nav class="flex flex-1 flex-wrap gap-1 text-sm" aria-label="Main">
-				{#each links as link (link.href)}
-					<a
-						href={link.href}
-						aria-current={page.url.pathname.startsWith(link.href) ? 'page' : undefined}
-						class="rounded-md px-3 py-1.5 hover:bg-slate-100 aria-[current=page]:bg-slate-100 aria-[current=page]:font-medium dark:hover:bg-slate-800 dark:aria-[current=page]:bg-slate-800"
-					>
-						{link.label}
-					</a>
-				{/each}
-			</nav>
-			<div class="flex items-center gap-3 text-sm">
-				<span class="hidden text-slate-500 sm:inline dark:text-slate-400"
-					>{session.user?.email}</span
-				>
-				<Button variant="secondary" onclick={signOut}>Sign out</Button>
-			</div>
-		</div>
-	</header>
-	<main class="mx-auto max-w-5xl px-4 py-6 sm:py-8">
+	<NavMenu {links}>
+		{#snippet brand()}
+			<a
+				href={resolve('/(app)/dashboard')}
+				class="py-3 font-semibold text-text no-underline hover:underline">SaaS Starter</a
+			>
+		{/snippet}
+		{#snippet actions()}
+			<!-- The address only fits from lg; the sign-out button is always reachable. -->
+			<span class="text-muted md:hidden lg:inline">{session.user?.email}</span>
+			<Button variant="secondary" onclick={signOut}>Sign out</Button>
+		{/snippet}
+	</NavMenu>
+	<main id="main" tabindex="-1" class="mx-auto max-w-5xl px-4 py-6 sm:py-8">
 		{@render children()}
 	</main>
 {:else}
-	<p class="p-8 text-center text-sm text-slate-500" role="status">Loading...</p>
+	<main id="main" tabindex="-1">
+		<p class="p-8 text-center text-sm text-muted" role="status">Loading...</p>
+	</main>
 {/if}

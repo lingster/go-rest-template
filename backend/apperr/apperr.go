@@ -25,6 +25,7 @@ const (
 	CodePasswordNotSet     = "password_not_set"
 	CodeReauthRequired     = "reauthentication_required"
 	CodeAccountExists      = "account_exists_sign_in_required"
+	CodeBillingDisabled    = "billing_disabled"
 )
 
 // Error is an error carrying an HTTP status and a contract error code.
@@ -86,6 +87,11 @@ func AccountExistsSignIn() *Error {
 // ReauthRequired is returned by sensitive operations when the session's last sign-in is too old.
 func ReauthRequired() *Error {
 	return New(http.StatusForbidden, CodeReauthRequired, "Please sign in again to continue")
+}
+
+// BillingDisabled is returned by billing endpoints while Stripe is not configured.
+func BillingDisabled() *Error {
+	return New(http.StatusServiceUnavailable, CodeBillingDisabled, "Billing is not enabled")
 }
 
 func Internal() *Error {

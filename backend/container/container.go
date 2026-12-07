@@ -22,6 +22,7 @@ type Container struct {
 	Passkeys *services.PasskeyService
 	Auth     *services.AuthService
 	Admin    *services.AdminService
+	Billing  *services.BillingService
 	Mailer   mail.Mailer
 }
 
@@ -81,8 +82,9 @@ func New(cfg *config.Config, repos *repositories.Set, mailer mail.Mailer, opts .
 		services.NewMailLimiter())
 	auth.LoginThrottle = services.NewLoginThrottle()
 	admin := services.NewAdminService(repos, hasher, tokens, users, audit)
+	billing := services.NewBillingService(cfg, services.NewStripeClient(cfg), audit)
 	return &Container{Cfg: cfg, Repos: repos, Audit: audit, Tokens: tokens, Users: users, MFA: mfa,
-		Passkeys: passkeys, Auth: auth, Admin: admin, Mailer: mailer}, nil
+		Passkeys: passkeys, Auth: auth, Admin: admin, Billing: billing, Mailer: mailer}, nil
 }
 
 // Version is the build version reported by /healthz (set from main.version).

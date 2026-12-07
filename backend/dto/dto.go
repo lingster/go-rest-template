@@ -411,3 +411,32 @@ func (r *AdminUpdateUserRequest) Validate() map[string]string {
 	}
 	return d
 }
+
+// ---------- billing (optional Stripe integration) ----------
+
+// BillingConfigResponse is the public billing configuration.
+type BillingConfigResponse struct {
+	Enabled        bool   `json:"enabled" description:"false while Stripe is not configured (and mock mode is off)"`
+	Mock           bool   `json:"mock" description:"true when checkout is simulated locally; no payment is taken"`
+	PublishableKey string `json:"publishable_key" description:"Stripe publishable key (pk_...), not a secret; empty when unset" example:"pk_test_..."`
+	Subscriptions  bool   `json:"subscriptions" description:"true when a Stripe price id is configured, so mode=subscription works"`
+}
+
+// CheckoutRequest starts a Stripe Checkout session. The price/amount is fixed by server configuration.
+type CheckoutRequest struct {
+	Mode string `json:"mode" description:"payment (default) or subscription" example:"payment"`
+}
+
+// CheckoutResponse carries the hosted Checkout page to redirect the browser to.
+type CheckoutResponse struct {
+	SessionID string `json:"session_id" example:"cs_test_a1b2c3"`
+	URL       string `json:"url" description:"Redirect the browser here"`
+}
+
+func (r *CheckoutRequest) Validate() map[string]string {
+	d := map[string]string{}
+	if r.Mode != "" && r.Mode != "payment" && r.Mode != "subscription" {
+		d["mode"] = "must be payment or subscription"
+	}
+	return d
+}

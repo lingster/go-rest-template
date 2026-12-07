@@ -12,6 +12,7 @@ A SaaS starter template: a Go/Beego REST API with complete authentication, a Flu
 - Sign in with Google (web, iOS, Android), verified server-side, never bypasses 2FA; disabled until configured
 - TOTP replay protection, rate limiting on auth endpoints, audit log, strict CSP
 - Admin API and admin UI
+- Optional Stripe billing (hosted Checkout, subscriptions, verified webhook, dev mock mode); inert until configured, see [Billing](#billing-stripe-optional)
 - OpenAPI/Swagger docs at `/swagger/`
 - SEO landing page at `/` (plus `robots.txt` and `sitemap.xml`), driven by one JSON file
 - Flutter app (Android, iOS, web) with biometric unlock (Face ID / Touch ID / fingerprint)
@@ -65,8 +66,11 @@ cd my-app && git init && git add -A && git commit -m "chore: initialise project 
 
 Copier asks for the project name, slug, GitHub owner, Go module, Dart package, bundle id, worker name,
 author, email, tagline and landing page URL (sensible defaults are derived from the name, e.g. `6-Pack App` gives
-`six_pack_app` and `com.<owner>.sixpackapp`). `--trust` is needed because the template runs
-`scripts/init_project.py` after copying.
+`six_pack_app` and `com.<owner>.sixpackapp`), then two optional choices: **dark mode** (default no: light only)
+and **Stripe billing** (`none` / `sandbox` / `keys`, default `none`; see [Billing](#billing-stripe-optional)).
+`--trust` is needed because the template runs `scripts/init_project.py` after copying. For Stripe `keys`, export
+`STRIPE_SECRET_KEY` (and optionally `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`) before running Copier: it echoes
+task arguments and records answers, so keys are never asked as questions.
 
 > **Note:** Copier uses the latest **release tag** by default, so changes merged to `main` after the last
 > release are not included. Use `--vcs-ref main` for unreleased changes:
@@ -75,17 +79,46 @@ author, email, tagline and landing page URL (sensible defaults are derived from 
 ### Option B: GitHub "Use this template"
 
 1. Click **Use this template** on GitHub, create your repository and clone it.
-2. Run the init script from the repo root (Python 3 standard library only):
+2. Run the init script from the repo root. It is a step-by-step wizard (Python 3 standard library only; the
+   commands use [uv](https://docs.astral.sh/uv/), plain `python3 scripts/init_project.py` works too):
 
    ```bash
-   python3 scripts/init_project.py                       # interactive prompts
-   python3 scripts/init_project.py --name "6-Pack App" --owner acme --yes   # or with flags
-   python3 scripts/init_project.py --tagline "Lift smarter" --site-url https://acme.example --yes
+   uv run python scripts/init_project.py            # the wizard: 7 numbered steps, then a summary to confirm
+   uv run python scripts/init_project.py --dry-run  # print the plan, change nothing
    ```
 
-   `--dry-run` shows what would change. The script removes itself and `copier.yml` when done. Install
-   `bee` (`go install github.com/beego/bee/v2@v2.3.0`) first so it can regenerate swagger, or run
-   `make docs` in `backend/` afterwards.
+   Every question has a flag, so a run with no prompts at all looks like this (`--yes` and `--non-interactive`
+   are the same; unanswered questions take their defaults, and `--name` and `--owner` are then required):
+
+   ```bash
+   uv run python scripts/init_project.py --name "6-Pack App" --owner lingster --yes \
+       --dark-mode no --stripe sandbox --stripe-email you@example.com
+   ```
+
+   | Wizard step | Flags |
+   |---|---|
+   | 1 Project | `--name` `--tagline` `--site-url` |
+   | 2 Identity | `--owner` `--slug` `--author` `--email` |
+   | 3 Package names | `--go-module` `--dart-package` `--bundle-id` `--worker` (derived from the answers above) |
+   | 4 Sign in with Google | `--google-web-client-id` `--google-ios-client-id` |
+   | 5 Appearance | `--dark-mode yes\|no` (default `no`: light only, the dark theme is removed) |
+   | 6 Billing | `--stripe none\|sandbox\|keys` `--stripe-email` `--stripe-secret-key` `--stripe-publishable-key` `--stripe-webhook-secret` |
+   | 7 Store release | `--apple-team-id` |
+
+   Nothing is changed until you confirm the summary table, and Ctrl-C at any point quits without touching the
+   project. Other flags: `--dry-run`, `--skip-docs` (no swagger regeneration), `--keep-generator`. Exit codes:
+   0 done, 1 declined or already initialised, 2 invalid or missing values, 3 Stripe setup failed (nothing was
+   changed), 130 interrupted.
+
+   The script removes itself and `copier.yml` when done. Install `bee`
+   (`go install github.com/beego/bee/v2@v2.3.0`) first so it can regenerate swagger, or run `make docs` in
+   `backend/` afterwards.
+
+   **Dark mode.** The webapp ships a dark theme in `webapp/src/lib/theme/dark.css`, imported by the global stylesheet
+   between the lines `/* theme:dark:start */` and `/* theme:dark:end */`, with
+   `<meta name="color-scheme" content="light dark" data-theme-meta />` in `app.html`. Answering *no* (the default)
+   deletes the file and that block and sets the meta content to `light`; *yes* keeps the module and only removes the
+   marker comments. If the markers are missing the script warns and skips.
 
 <!-- template-only:end -->
 ## Google sign-in setup
@@ -121,6 +154,51 @@ tokens itself (signature via Google's JWKS, issuer, audience, expiry, `email_ver
 Behaviour: accounts are matched by Google `sub`; otherwise by email (the Google identity is linked and the email marked verified);
 otherwise a new account is created without a password. Users with TOTP still complete the 2FA step. Google-created accounts
 set a password through "forgot password"; see [docs/SECURITY.md](docs/SECURITY.md).
+
+## Billing (Stripe, optional)
+
+A small, generic Stripe integration ships in every project and stays **inert until configured**: one-off payments and
+subscriptions through hosted Checkout, plus a verified webhook. There is no Thai-Touch-style order logic: register your
+own handlers for the events you care about (`services.BillingService.On("checkout.session.completed", ...)` in
+`backend/container/container.go`).
+
+| Endpoint | |
+|---|---|
+| `GET /api/v1/billing/config` | public: `{enabled, mock, publishable_key, subscriptions}` |
+| `POST /api/v1/billing/checkout` | signed in: `{mode?: "payment" \| "subscription"}` returns `{session_id, url}`; redirect the browser to `url`. The price is server config, never client input |
+| `POST /api/v1/webhooks/stripe` | verifies `Stripe-Signature` (HMAC-SHA256, 5 minute tolerance); unknown event types get 200, a bad signature 401, a failing handler 5xx so Stripe retries |
+
+Configuration (env vars, see `backend/.env.example`): `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`,
+`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID` (needed for subscriptions) or `STRIPE_AMOUNT` / `STRIPE_CURRENCY` /
+`STRIPE_PRODUCT_NAME` for a one-off payment, and `STRIPE_MOCK_MODE`.
+
+| State | Behaviour |
+|---|---|
+| Keys empty, `APP_ENV=dev` | **mock mode** (`STRIPE_MOCK_MODE` defaults to true): checkout returns the success page, no money moves |
+| Keys empty, mock off (or prod) | billing reports `enabled: false`; checkout and the webhook answer `503 billing_disabled` |
+| `STRIPE_SECRET_KEY` set | real Stripe. Mock mode is ignored, and refused in prod |
+
+The webapp has a minimal `/billing` page (reachable by URL; add a nav link where you want it) with a Buy button, shown
+only when the API reports billing enabled.
+
+**Setting it up with the wizard.** The `--stripe` option (a Copier question too) fills the project's root `.env`
+(git-ignored, mode 600, started from `.env.example`; `docker compose` reads it, for `make run` use
+`set -a; source .env; set +a`). Secrets are never printed: they are masked as `sk_test_…abcd`, and live keys are refused.
+
+- `none` (default): nothing is written. The code stays in but does nothing.
+- `sandbox`: needs the [Stripe CLI](https://docs.stripe.com/stripe-cli). If the CLI is logged in, it runs
+  `stripe sandboxes create --non-interactive "<project name>"`; otherwise `stripe sandboxes create --non-interactive --email <you>`,
+  which makes a temporary **claimable** sandbox. The test keys go into `.env`, and the claim URL and expiry are printed.
+  **Claim the sandbox before testing payments**: an unclaimed sandbox has `charges_enabled=false`, so the hosted Checkout
+  page just spins. Claim it in the browser (`stripe sandboxes claim`), then run `stripe login`.
+- `keys`: use existing **test** keys, from `--stripe-secret-key` etc., from `$STRIPE_SECRET_KEY` /
+  `$STRIPE_PUBLISHABLE_KEY` / `$STRIPE_WEBHOOK_SECRET` (preferred: arguments are visible in `ps`), or typed at hidden prompts.
+  Keys must look like `sk_test_` / `rk_test_` / `rkcs_test_`, `pk_test_` and `whsec_`.
+
+Webhooks locally: in a second terminal run `stripe listen --forward-to localhost:8080/api/v1/webhooks/stripe` and put the
+`whsec_...` secret it prints in `.env` as `STRIPE_WEBHOOK_SECRET` (`stripe listen --print-secret` prints just the secret).
+In production create a webhook endpoint in the Stripe dashboard pointing at `https://<api>/api/v1/webhooks/stripe` and use
+live keys supplied as secrets by your deployment, never committed.
 
 ## Customise your landing page
 

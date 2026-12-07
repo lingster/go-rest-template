@@ -1,0 +1,40 @@
+/*
+ * Dark colour scheme (opt-in module). Overrides the semantic tokens declared in
+ * routes/layout.css when the OS asks for dark. Light-only projects delete this file together
+ * with the `theme:dark` block in layout.css (see "Theme" in webapp/README.md).
+ */
+@media (prefers-color-scheme: dark) {
+	:root {
+		color-scheme: light dark;
+
+		--color-background: #0b1120;
+		--color-surface: #111a2e;
+		--color-surface-2: #1c2740;
+		--color-input: #0b1120;
+		--color-scrim: rgb(0 0 0 / 0.6);
+		--color-text: #f1f5f9;
+		--color-muted: #a3b1c6;
+		--color-border: #2b3a55;
+		--color-field: #8091ab;
+		--color-focus: #a5b4fc;
+		--color-primary: #818cf8;
+		--color-primary-hover: #a5b4fc;
+		--color-primary-contrast: #0b1120;
+		--color-link: #a5b4fc;
+		--color-danger: #dc2626;
+		--color-danger-hover: #b91c1c;
+		--color-danger-contrast: #ffffff;
+		--color-danger-text: #fca5a5;
+		--color-danger-surface: #2a1215;
+		--color-danger-border: #7f1d1d;
+		--color-success-text: #86efac;
+		--color-success-surface: #0f2418;
+		--color-success-border: #166534;
+		--color-warning-text: #fcd34d;
+		--color-warning-surface: #2a2008;
+		--color-warning-border: #92400e;
+		--color-info-text: #93c5fd;
+		--color-info-surface: #0f1d3a;
+		--color-info-border: #1e40af;
+	}
+}

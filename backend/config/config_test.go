@@ -105,3 +105,41 @@ func TestProdWarnings(t *testing.T) {
 		t.Fatalf("dev must not warn: %v", w)
 	}
 }
+
+func TestStripeMockModeDefaultsByEnvironment(t *testing.T) {
+	cases := []struct {
+		env, key string
+		want     bool
+	}{{"dev", "", true}, {"dev", "sk_test_x", false}, {"prod", "", false}}
+	for _, tc := range cases {
+		t.Setenv("APP_ENV", tc.env)
+		t.Setenv("STRIPE_SECRET_KEY", tc.key)
+		t.Setenv("JWT_SECRET", strings.Repeat("s", 40))
+		t.Setenv("DB_DRIVER", "sqlite")
+		t.Setenv("CORS_ALLOWED_ORIGINS", "https://app.example.com")
+		c, err := config.Load()
+		if err != nil {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if c.StripeMockMode != tc.want {
+			t.Errorf("%s key=%q: StripeMockMode=%v, want %v", tc.env, tc.key, c.StripeMockMode, tc.want)
+		}
+	}
+}
+
+func TestBillingEnabledOnlyWithKeyOrMock(t *testing.T) {
+	if (&config.Config{}).BillingEnabled() {
+		t.Error("unconfigured billing must be disabled")
+	}
+	if !(&config.Config{StripeSecretKey: "sk_test_x"}).BillingEnabled() || !(&config.Config{StripeMockMode: true}).BillingEnabled() {
+		t.Error("a key or mock mode must enable billing")
+	}
+}
+
+func TestProdRejectsStripeMockMode(t *testing.T) {
+	c := prod()
+	c.StripeMockMode = true
+	if err := c.Validate(); err == nil {
+		t.Fatal("STRIPE_MOCK_MODE=true must be refused in prod")
+	}
+}

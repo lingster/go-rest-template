@@ -67,7 +67,7 @@
 	{#if error}<Alert variant="error">{error}</Alert>{/if}
 	{#if notice}<Alert variant="success">{notice}</Alert>{/if}
 
-	<form class="flex items-end gap-2" onsubmit={search} role="search">
+	<form class="flex flex-col gap-2 sm:flex-row sm:items-end" onsubmit={search} role="search">
 		<div class="flex-1">
 			<FormField
 				id="q"
@@ -82,30 +82,28 @@
 
 	<Card>
 		{#if loading && !result}
-			<p class="text-sm text-slate-500" role="status">Loading...</p>
+			<p class="text-sm text-muted" role="status">Loading...</p>
 		{:else if result && result.items.length === 0}
-			<p class="text-sm text-slate-500">No users found.</p>
+			<p class="text-sm text-muted">No users found.</p>
 		{:else if result}
-			<ul class="divide-y divide-slate-200 dark:divide-slate-800" aria-busy={loading}>
+			<ul class="divide-y divide-border" aria-busy={loading}>
 				{#each result.items as u (u.id)}
 					<li class="space-y-2 py-4 first:pt-0 last:pb-0">
 						<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
 							<a href={resolve('/(admin)/admin/users/[id]', { id: u.id })} class="font-medium"
 								>{u.name}</a
 							>
-							<span class="text-sm break-all text-slate-500 dark:text-slate-400">{u.email}</span>
-							<span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs dark:bg-slate-800"
-								>{u.role}</span
-							>
+							<span class="text-sm break-all text-muted">{u.email}</span>
+							<span class="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-text">{u.role}</span>
 							{#if !u.is_active}
 								<span
-									class="rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-800 dark:bg-red-950 dark:text-red-200"
+									class="rounded-full bg-danger-surface px-2 py-0.5 text-xs text-danger-text ring-1 ring-danger-border"
 									>inactive</span
 								>
 							{/if}
 							{#if !u.email_verified}
 								<span
-									class="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+									class="rounded-full bg-warning-surface px-2 py-0.5 text-xs text-warning-text ring-1 ring-warning-border"
 									>unverified</span
 								>
 							{/if}

@@ -54,7 +54,7 @@
 <div class="flex flex-wrap items-center gap-2">
 	<select
 		aria-label="Role for {user.email}"
-		class="rounded-md bg-white px-2 py-1.5 text-sm ring-1 ring-slate-300 dark:bg-slate-800 dark:ring-slate-600"
+		class="field-control w-auto"
 		value={user.role}
 		disabled={busy || isSelf}
 		onchange={setRole}

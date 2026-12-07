@@ -18,8 +18,8 @@
 	{#snippet trailing()}
 		<button
 			type="button"
-			class="rounded px-2 py-1 text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-			aria-pressed={visible}
+			class="inline-flex min-h-8 min-w-12 items-center justify-center rounded px-2 text-xs font-medium text-muted hover:text-text"
+			aria-label={visible ? 'Hide password' : 'Show password'}
 			onclick={() => (visible = !visible)}
 		>
 			{visible ? 'Hide' : 'Show'}

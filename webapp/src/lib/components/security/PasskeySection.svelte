@@ -68,16 +68,16 @@
 		{#if error}<Alert variant="error">{error}</Alert>{/if}
 
 		{#if loading}
-			<p class="text-sm text-slate-500" role="status">Loading...</p>
+			<p class="text-sm text-muted" role="status">Loading...</p>
 		{:else if passkeys.length === 0}
-			<p class="text-sm text-slate-500 dark:text-slate-400">No passkeys registered.</p>
+			<p class="text-sm text-muted">No passkeys registered.</p>
 		{:else}
-			<ul class="divide-y divide-slate-200 dark:divide-slate-800">
+			<ul class="divide-y divide-border">
 				{#each passkeys as p (p.id)}
 					<li class="flex flex-wrap items-center justify-between gap-2 py-3">
-						<div>
-							<p class="text-sm font-medium">{p.name}</p>
-							<p class="text-xs text-slate-500 dark:text-slate-400">
+						<div class="min-w-0">
+							<p class="text-sm font-medium break-words">{p.name}</p>
+							<p class="text-xs text-muted">
 								Added {formatDate(p.created_at)} - last used {formatDate(p.last_used_at)}
 							</p>
 						</div>

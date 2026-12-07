@@ -90,6 +90,13 @@ func (b *BaseController) CurrentUser() *models.User {
 	return u
 }
 
+// RequireAuth runs the bearer-token authentication filter for one action (use it where a namespace
+// mixes public and authenticated routes). It writes the 401 and returns false when not signed in.
+func (b *BaseController) RequireAuth() bool {
+	filters.Authenticate(b.Ctx)
+	return b.CurrentUser() != nil
+}
+
 // RequireRecentAuth guards operations that add a sign-in credential (passkey, TOTP): a stolen or
 // long-lived session must not be able to plant a credential that survives a password reset. It
 // writes 403 reauthentication_required and returns false when the last sign-in is too old.

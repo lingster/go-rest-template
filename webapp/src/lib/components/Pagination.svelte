@@ -15,8 +15,8 @@
 	const to = $derived(Math.min(total, page * perPage));
 </script>
 
-<nav class="flex items-center justify-between gap-3 text-sm" aria-label="Pagination">
-	<p class="text-slate-500 dark:text-slate-400">{from}-{to} of {total}</p>
+<nav class="flex flex-wrap items-center justify-between gap-3 text-sm" aria-label="Pagination">
+	<p class="text-muted">{from}-{to} of {total}</p>
 	<div class="flex items-center gap-2">
 		<Button variant="secondary" disabled={page <= 1} onclick={() => onchange(page - 1)}>
 			Previous

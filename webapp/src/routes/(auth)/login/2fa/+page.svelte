@@ -85,7 +85,7 @@
 	<div class="text-center text-sm">
 		<button
 			type="button"
-			class="text-indigo-600 hover:underline dark:text-indigo-400"
+			class="min-h-8 text-link underline underline-offset-2 hover:decoration-2"
 			onclick={toggle}
 		>
 			{useRecovery ? 'Use authenticator app instead' : 'Use a recovery code'}

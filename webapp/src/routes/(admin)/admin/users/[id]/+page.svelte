@@ -53,7 +53,7 @@
 			<dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
 				{#each rows as [label, value] (label)}
 					<div>
-						<dt class="text-slate-500 dark:text-slate-400">{label}</dt>
+						<dt class="text-muted">{label}</dt>
 						<dd class="font-medium break-all">{value}</dd>
 					</div>
 				{/each}
