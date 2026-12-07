@@ -36,7 +36,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install bee
         run: go install github.com/beego/bee/v2@v2.3.0
-      - name: Unit tests for init_project.py
+      - name: Unit tests for init_project.py (wizard, dark mode, Stripe; the Stripe CLI is faked)
         run: python3 -m unittest discover -s scripts -v
       - name: Generate a project with copier
         run: >-
@@ -51,6 +51,12 @@ jobs:
             echo "::error::template names left in generated project"; exit 1
           fi
           test ! -e scripts && test ! -e copier.yml && test ! -e .github/workflows/template.yml
+      - name: Defaults are light only with billing off
+        working-directory: ${{ runner.temp }}/generated
+        run: |
+          test ! -e webapp/src/lib/theme/dark.css
+          if grep -rIn "theme:dark" webapp/src; then echo "::error::dark mode markers left in a light-only project"; exit 1; fi
+          test ! -e .env
       - name: Landing page is filled from the answers
         working-directory: ${{ runner.temp }}/generated
         run: |

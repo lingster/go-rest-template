@@ -4,209 +4,105 @@
 Renames the Go module, app/API display name, Flutter package and bundle id,
 Cloudflare worker name, author and contact email, moves the Android
 MainActivity to the new package folder and regenerates the swagger docs.
+It also applies two optional choices: webapp dark mode (default: light only)
+and Stripe billing (none / sandbox / keys, default none).
 
 Run it once, from the repository root, right after creating your project:
 
-    python3 scripts/init_project.py                 # interactive prompts
-    python3 scripts/init_project.py --name "6-Pack App" --owner lingster --yes
+    uv run python scripts/init_project.py            # step-by-step wizard
+    uv run python scripts/init_project.py --name "6-Pack App" --owner lingster --yes \\
+        --dark-mode no --stripe sandbox --stripe-email you@example.com   # no prompts
+    uv run python scripts/init_project.py --dry-run  # print the plan, change nothing
 
-`copier copy` runs it automatically (see copier.yml). Standard library only.
+Every wizard question has a flag (see --help). `copier copy` runs it automatically
+(see copier.yml). Standard library only, so plain python3 works too.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import getpass
 import json
 import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parent.parent
+import init_stripe as stripe
+import init_wizard as wizard
+from init_core import (  # noqa: F401  (re-exported: tests and callers use them as init_project.<name>)
+    DEFAULT_SITE_URL, DEFAULT_TAGLINE, OPTIONAL, STRIPE_CHOICES, TEMPLATE_ANDROID_ID, TEMPLATE_AUTHOR,
+    TEMPLATE_DART_PACKAGE, TEMPLATE_EMAIL, TEMPLATE_GO_MODULE, TEMPLATE_IOS_ID, TEMPLATE_NAMES, TEMPLATE_OWNER,
+    TEMPLATE_SLUG, TEMPLATE_WORKER, VALIDATORS, Settings, default_bundle_id, default_dart_package, default_worker,
+    set_assignment, slugify,
+)
+from init_theme import ThemeResult, configure_dark_mode
+from init_ui import Console, WizardError, parse_yes_no, prompt
 
-# Values baked into the template. Order of TEMPLATE_* use in replacements() matters:
-# longer, more specific strings are replaced before the shorter ones they contain.
-TEMPLATE_OWNER = "lingster"
-TEMPLATE_SLUG = "go-rest-template"
-TEMPLATE_GO_MODULE = f"github.com/{TEMPLATE_OWNER}/{TEMPLATE_SLUG}/backend"
-TEMPLATE_DART_PACKAGE = "saas_app"
-TEMPLATE_ANDROID_ID = "com.example.saas_app"
-TEMPLATE_IOS_ID = "com.example.saasApp"
-TEMPLATE_WORKER = "saas-webapp"
-TEMPLATE_NAMES = ("Go REST Template", "SaaS Starter")
-TEMPLATE_AUTHOR = "Ling LI"
-TEMPLATE_EMAIL = "ling@aidraw.ai"
+ROOT = Path(__file__).resolve().parent.parent
 
 TEMPLATE_ONLY = re.compile(r"<!-- template-only:start -->.*?<!-- template-only:end -->\n?", re.S)
 KOTLIN_DIR = Path("flutter_app/android/app/src/main/kotlin")
 SKIP_DIRS = {".git", "node_modules", ".dart_tool", "build", ".svelte-kit", ".wrangler", "bin", "data", "__pycache__"}
-GENERATOR_FILES = (Path("copier.yml"), Path(".github/workflows/template.yml"), Path("scripts/init_project.py"), Path("scripts/test_init_project.py"))
-
-DIGIT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
-
-
-# ---------------------------------------------------------------- naming rules
-
-def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-
-
-def _lead_digit_to_word(slug: str) -> str:
-    """'6-pack-app' -> 'six-pack-app' (identifiers can't start with a digit)."""
-    m = re.match(r"(\d)(.*)", slug)
-    return f"{DIGIT_WORDS[int(m.group(1))]}{m.group(2)}" if m else slug
-
-
-def default_dart_package(slug: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", _lead_digit_to_word(slug)).strip("_")
-
-
-def default_bundle_id(owner: str, slug: str) -> str:
-    org = re.sub(r"[^a-z0-9]", "", _lead_digit_to_word(owner.lower())) or "example"
-    app = re.sub(r"[^a-z0-9]", "", _lead_digit_to_word(slug)) or "app"
-    return f"com.{org}.{app}"
-
-
-def default_worker(slug: str) -> str:
-    return slugify(_lead_digit_to_word(slug))
-
-
-DEFAULT_TAGLINE = "Your app's one-line pitch"
-DEFAULT_SITE_URL = "https://example.com"
-
-GOOGLE_CLIENT_ID_RE = r"^[0-9A-Za-z._-]+\.apps\.googleusercontent\.com$"
-
-VALIDATORS = {
-    "slug": (r"^[a-z0-9][a-z0-9-]*$", "lowercase letters, digits and dashes"),
-    "owner": (r"^[A-Za-z0-9][A-Za-z0-9-]*$", "a GitHub user or organisation name"),
-    "go_module": (r"^[a-z0-9.\-]+(/[A-Za-z0-9._\-]+)+$", "a Go module path, e.g. github.com/you/app/backend"),
-    "dart_package": (r"^[a-z][a-z0-9_]*$", "lowercase, start with a letter, letters/digits/underscores"),
-    "bundle_id": (r"^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$", "reverse-DNS, each part starts with a letter, e.g. com.acme.app"),
-    "worker": (r"^[a-z0-9][a-z0-9-]{0,62}$", "lowercase letters, digits and dashes"),
-    "email": (r"^[^@\s]+@[^@\s]+\.[^@\s]+$", "an email address"),
-    "google_web_client_id": (GOOGLE_CLIENT_ID_RE, "a Google OAuth client id ending in .apps.googleusercontent.com"),
-    "google_ios_client_id": (GOOGLE_CLIENT_ID_RE, "a Google OAuth client id ending in .apps.googleusercontent.com"),
-    "tagline": (r"^[^\r\n]{1,100}$", "one line, up to 100 characters"),
-    "site_url": (r"^https://[^/\s?#]+(/[^\s?#]*)?$", "an https URL such as https://example.com"),
-}
-# --- store release (apple_team_id) ---
-VALIDATORS["apple_team_id"] = (r"^[A-Z0-9]{10}$", "a 10-character Apple developer team id, e.g. ABCDE12345")
-# --- end store release ---
-OPTIONAL = {"google_web_client_id", "google_ios_client_id", "apple_team_id"}
-
-
-@dataclass
-class Settings:
-    name: str
-    slug: str
-    owner: str
-    go_module: str
-    dart_package: str
-    bundle_id: str
-    worker: str
-    author: str
-    email: str
-    # Optional "Sign in with Google" client IDs (public identifiers, not secrets). Empty = leave disabled.
-    google_web_client_id: str = ""
-    google_ios_client_id: str = ""
-    # Landing page (backend/conf/landing.json) and webapp SEO constants.
-    tagline: str = DEFAULT_TAGLINE
-    site_url: str = DEFAULT_SITE_URL
-    # Optional Apple developer team id for the iOS store build (also settable later via the APPLE_TEAM_ID repo variable).
-    apple_team_id: str = ""
-
-    def validate(self) -> list[str]:
-        errors = []
-        for f in fields(self):
-            value = getattr(self, f.name)
-            if f.name in OPTIONAL and not value.strip():
-                continue
-            if not value.strip():
-                errors.append(f"--{f.name.replace('_', '-')} must not be empty")
-            elif f.name in VALIDATORS and not re.match(VALIDATORS[f.name][0], value):
-                errors.append(f"--{f.name.replace('_', '-')} '{value}' is invalid: {VALIDATORS[f.name][1]}")
-        return errors
-
-    def replacements(self) -> list[tuple[str, str]]:
-        pairs = [
-            (TEMPLATE_GO_MODULE, self.go_module),
-            (f"{TEMPLATE_OWNER}/{TEMPLATE_SLUG}", f"{self.owner}/{self.slug}"),
-            (TEMPLATE_SLUG, self.slug),
-            *[(n, self.name) for n in TEMPLATE_NAMES],
-            (TEMPLATE_WORKER, self.worker),
-            (TEMPLATE_ANDROID_ID, self.bundle_id),
-            (TEMPLATE_IOS_ID, self.bundle_id),
-            (TEMPLATE_DART_PACKAGE, self.dart_package),
-            (TEMPLATE_AUTHOR, self.author),
-            (TEMPLATE_EMAIL, self.email),
-        ]
-        return [(old, new) for old, new in pairs if old != new]
-
-
+GENERATOR_FILES = (
+    Path("copier.yml"), Path(".github/workflows/template.yml"),
+    *(Path("scripts") / f"{name}.py" for name in (
+        "init_project", "init_core", "init_ui", "init_wizard", "init_stripe", "init_theme",
+        "test_init_project", "test_init_wizard", "test_init_stripe", "test_init_theme")),
+)
 # ---------------------------------------------------------------- input
+
+def _yes_no(text: str) -> bool:
+    value = parse_yes_no(text)
+    if value is None:
+        raise argparse.ArgumentTypeError(f"'{text}' is not yes or no")
+    return value
+
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--name", help='display name, e.g. "6-Pack App"')
-    p.add_argument("--slug", help="repo/project slug (default: from name)")
-    p.add_argument("--owner", help="GitHub owner (user or org)")
-    p.add_argument("--go-module", help="Go module path (default: github.com/<owner>/<slug>/backend)")
-    p.add_argument("--dart-package", help="Flutter/Dart package name")
-    p.add_argument("--bundle-id", help="Android application id and iOS bundle id")
-    p.add_argument("--worker", help="Cloudflare worker name for the webapp")
-    p.add_argument("--author", help="copyright holder for LICENSE")
-    p.add_argument("--email", help="API contact email shown in swagger")
-    p.add_argument("--google-web-client-id", default="",
-                   help="Google web OAuth client id; enables Sign in with Google in the generated .env/config examples")
-    p.add_argument("--google-ios-client-id", default="", help="Google iOS OAuth client id (optional)")
-    p.add_argument("--tagline", help=f'one-line pitch for the landing page and web app (default: "{DEFAULT_TAGLINE}")')
-    p.add_argument("--site-url", help=f"public URL of the landing page, https (default: {DEFAULT_SITE_URL})")
-    p.add_argument("--apple-team-id", default="",
-                   help="Apple developer team id (10 chars) baked into tool/fastlane/app_config.rb; optional, "
-                        "else set the APPLE_TEAM_ID repo variable")
-    p.add_argument("-y", "--yes", action="store_true", help="no prompts: use flags and defaults")
-    p.add_argument("--dry-run", action="store_true", help="show what would change, write nothing")
-    p.add_argument("--skip-docs", action="store_true", help="don't regenerate swagger (make docs)")
-    p.add_argument("--keep-generator", action="store_true", help="keep copier.yml and this script afterwards")
+    ident = p.add_argument_group("project identity (each one is a wizard question)")
+    ident.add_argument("--name", help='display name, e.g. "6-Pack App" (required with --yes)')
+    ident.add_argument("--slug", help="repo/project slug (default: from name)")
+    ident.add_argument("--owner", help="GitHub owner, user or org (required with --yes)")
+    ident.add_argument("--go-module", help="Go module path (default: github.com/<owner>/<slug>/backend)")
+    ident.add_argument("--dart-package", help="Flutter/Dart package name")
+    ident.add_argument("--bundle-id", help="Android application id and iOS bundle id")
+    ident.add_argument("--worker", help="Cloudflare worker name for the webapp")
+    ident.add_argument("--author", help="copyright holder for LICENSE")
+    ident.add_argument("--email", help="API contact email shown in swagger")
+    ident.add_argument("--tagline", help=f'one-line pitch for the landing page and web app (default: "{DEFAULT_TAGLINE}")')
+    ident.add_argument("--site-url", help=f"public URL of the landing page, https (default: {DEFAULT_SITE_URL})")
+
+    opt = p.add_argument_group("optional features")
+    opt.add_argument("--google-web-client-id", default="",
+                     help="Google web OAuth client id; enables Sign in with Google in the generated .env/config examples")
+    opt.add_argument("--google-ios-client-id", default="", help="Google iOS OAuth client id (optional)")
+    opt.add_argument("--apple-team-id", default="",
+                     help="Apple developer team id (10 chars) baked into tool/fastlane/app_config.rb; optional, "
+                          "else set the APPLE_TEAM_ID repo variable")
+    opt.add_argument("--dark-mode", type=_yes_no, metavar="yes|no",
+                     help="ship the webapp dark theme? no (the default) = light only")
+    opt.add_argument("--stripe", choices=STRIPE_CHOICES,
+                     help="Stripe billing: none (default), sandbox (create one with the Stripe CLI) or keys (use your own test keys)")
+    opt.add_argument("--stripe-email", help="email to claim a new Stripe sandbox with (default: git user.email)")
+    opt.add_argument("--stripe-secret-key", default="",
+                     help="Stripe TEST secret key for --stripe keys (default: $STRIPE_SECRET_KEY; prefer the variable, "
+                          "arguments show up in `ps` and shell history)")
+    opt.add_argument("--stripe-publishable-key", default="", help="Stripe TEST publishable key (default: $STRIPE_PUBLISHABLE_KEY)")
+    opt.add_argument("--stripe-webhook-secret", default="", help="Stripe webhook signing secret (default: $STRIPE_WEBHOOK_SECRET)")
+
+    run = p.add_argument_group("how to run")
+    run.add_argument("-y", "--yes", "--non-interactive", dest="yes", action="store_true",
+                     help="no prompts: use flags, take defaults for the rest, fail if --name/--owner are missing")
+    run.add_argument("--dry-run", action="store_true", help="print the plan, change and create nothing")
+    run.add_argument("--skip-docs", action="store_true", help="don't regenerate swagger (make docs)")
+    run.add_argument("--keep-generator", action="store_true", help="keep copier.yml and this script afterwards")
     return p.parse_args(argv)
-
-
-def resolve(args: argparse.Namespace, ask) -> Settings:
-    """Fill each value from flags, else prompt (interactive) or derive a default."""
-
-    def get(key: str, default: str) -> str:
-        value = getattr(args, key)
-        if value:
-            return value
-        return default if args.yes else (ask(key.replace("_", " "), default) or default)
-
-    name = get("name", "My SaaS App")
-    slug = get("slug", slugify(name))
-    owner = get("owner", TEMPLATE_OWNER)
-    return Settings(
-        name=name,
-        slug=slug,
-        owner=owner,
-        go_module=get("go_module", f"github.com/{owner}/{slug}/backend"),
-        dart_package=get("dart_package", default_dart_package(slug)),
-        bundle_id=get("bundle_id", default_bundle_id(owner, slug)),
-        worker=get("worker", default_worker(slug)),
-        author=get("author", TEMPLATE_AUTHOR),
-        email=get("email", TEMPLATE_EMAIL),
-        google_web_client_id=args.google_web_client_id.strip(),
-        google_ios_client_id=args.google_ios_client_id.strip(),
-        tagline=get("tagline", DEFAULT_TAGLINE),
-        site_url=get("site_url", DEFAULT_SITE_URL),
-        apple_team_id=args.apple_team_id.strip(),
-    )
-
-
-def prompt(label: str, default: str) -> str:
-    return input(f"{label} [{default}]: ").strip()
 
 
 # ---------------------------------------------------------------- actions
@@ -240,14 +136,6 @@ def reversed_client_id(client_id: str) -> str:
     return ".".join(reversed(client_id.split(".")))
 
 
-def _set_assignment(text: str, key: str, value: str) -> str:
-    """Set `KEY=...` / `KEY = ...` (env files and xcconfig) keeping the original separator."""
-    def repl(m: re.Match) -> str:
-        return m.group(1) + (" " if m.group(1).endswith(" =") else "") + value
-
-    return re.sub(rf"^({re.escape(key)}[ \t]*=)[ \t]*.*$", repl, text, flags=re.M)
-
-
 def _set_json_string(text: str, key: str, value: str) -> str:
     return re.sub(rf'("{re.escape(key)}": )"[^"]*"', lambda m: f'{m.group(1)}"{value}"', text)
 
@@ -263,22 +151,22 @@ def configure_google(root: Path, s: Settings, dry_run: bool) -> list[str]:
         return []
 
     def env_ids(t: str) -> str:
-        return _set_assignment(t, "GOOGLE_CLIENT_IDS", ",".join(i for i in (web, ios) if i))
+        return set_assignment(t, "GOOGLE_CLIENT_IDS", ",".join(i for i in (web, ios) if i))
 
     def app_json(t: str) -> str:
         t = _set_json_string(t, "GOOGLE_SERVER_CLIENT_ID", web)
         return _set_json_string(t, "GOOGLE_IOS_CLIENT_ID", ios) if ios else t
 
     def xcconfig(t: str) -> str:
-        t = _set_assignment(t, "GOOGLE_SERVER_CLIENT_ID", web)
+        t = set_assignment(t, "GOOGLE_SERVER_CLIENT_ID", web)
         if ios:
-            t = _set_assignment(t, "GOOGLE_IOS_CLIENT_ID", ios)
-            t = _set_assignment(t, "GOOGLE_REVERSED_CLIENT_ID", reversed_client_id(ios))
+            t = set_assignment(t, "GOOGLE_IOS_CLIENT_ID", ios)
+            t = set_assignment(t, "GOOGLE_REVERSED_CLIENT_ID", reversed_client_id(ios))
         return t
 
     edits = {
         "backend/.env.example": env_ids,
-        "webapp/.env.example": lambda t: _set_assignment(t, "PUBLIC_GOOGLE_SIGNIN", "true"),
+        "webapp/.env.example": lambda t: set_assignment(t, "PUBLIC_GOOGLE_SIGNIN", "true"),
         "flutter_app/config/app.example.json": app_json,
         "flutter_app/ios/Flutter/Google.xcconfig": xcconfig,
     }
@@ -443,62 +331,206 @@ def already_initialised(root: Path) -> bool:
     return go_mod.exists() and TEMPLATE_GO_MODULE not in go_mod.read_text()
 
 
-def main(argv: list[str] | None = None, root: Path = ROOT, ask=prompt) -> int:
+# ---------------------------------------------------------------- applying the answers
+
+@dataclass
+class Report:
+    """What apply_project did (or, in a dry run, would do)."""
+    files: int = 0
+    google: list[str] = field(default_factory=list)
+    landing: list[str] = field(default_factory=list)
+    apple: bool = False
+    activity: Path | None = None
+    theme: ThemeResult = field(default_factory=ThemeResult)
+    env_written: list[str] = field(default_factory=list)
+    env_kept: list[str] = field(default_factory=list)
+
+
+def apply_project(root: Path, s: Settings, keys: stripe.StripeKeys, dry_run: bool) -> Report:
+    """Run every file edit. One code path serves the plan (dry_run=True) and the real run."""
+    report = Report(files=rewrite_files(root, s.replacements(), dry_run))
+    report.google = configure_google(root, s, dry_run)
+    report.landing = configure_landing(root, s, dry_run)
+    report.apple = configure_apple(root, s, dry_run)
+    report.activity = move_main_activity(root, s.bundle_id, dry_run)
+    report.theme = configure_dark_mode(root, s.dark_mode, dry_run)
+    if keys.env():
+        report.env_written, report.env_kept = stripe.write_env(root, keys.env(), dry_run)
+    return report
+
+
+def stripe_summary(s: Settings, keys: stripe.StripeKeys, cli: stripe.StripeCli) -> str:
+    if s.stripe == "none":
+        return ("none: no keys are written.\nThe billing code stays in the project but is inert: dev uses a mock\n"
+                "checkout (STRIPE_MOCK_MODE), prod reports billing disabled (503).")
+    if s.stripe == "keys":
+        return f"keys: test keys ({keys.secret_key}) are written to .env"
+    if not cli.available():
+        return "sandbox: the Stripe CLI is NOT installed, a real run would fail (https://docs.stripe.com/stripe-cli)"
+    command = " ".join(cli.sandbox_args(s.name, s.stripe_email))
+    return (f"sandbox: run `{command}`\nkeys go to .env (masked on screen).\n"
+            "A new sandbox must be CLAIMED before test payments work.")
+
+
+def theme_summary(s: Settings, report: Report) -> str:
+    base = ("yes: dark.css is kept, the marker comments are removed" if s.dark_mode else
+            "no (light only): dark.css and its import are removed, color-scheme meta set to light")
+    return "\n".join([base, *(f"warning: {w}" for w in report.theme.warnings)])
+
+
+def summary_rows(root: Path, s: Settings, keys: stripe.StripeKeys, report: Report, cli: stripe.StripeCli, args: argparse.Namespace) -> list[tuple[str, str]]:
+    google = ", ".join(i for i in (s.google_web_client_id, s.google_ios_client_id) if i) or "off (disabled until GOOGLE_CLIENT_IDS is set)"
+    return [
+        ("App name", s.name), ("Slug", s.slug), ("GitHub owner", s.owner), ("Go module", s.go_module),
+        ("Dart package", s.dart_package), ("Bundle id", s.bundle_id), ("Worker", s.worker),
+        ("Author", s.author), ("Email", s.email), ("Tagline", s.tagline), ("Site URL", s.site_url),
+        ("Google sign-in", google), ("Apple team id", s.apple_team_id or "not set"),
+        ("Dark mode", theme_summary(s, report)), ("Stripe billing", stripe_summary(s, keys, cli)),
+        ("Files rewritten", f"{report.files}"),
+        ("MainActivity.kt", f"-> {report.activity.relative_to(root)}" if report.activity else "not found"),
+        ("Swagger docs", "skipped (--skip-docs)" if args.skip_docs else "regenerated with `make docs` (needs bee)"),
+        ("This generator", "kept (--keep-generator)" if args.keep_generator else "scripts/, copier.yml and the template CI removed"),
+    ]
+
+
+def provision_stripe(s: Settings, keys: stripe.StripeKeys, cli: stripe.StripeCli, console: Console) -> tuple[stripe.StripeKeys, stripe.Sandbox | None]:
+    """The only step with an outside effect; it runs before any file is touched so a failure changes nothing."""
+    if s.stripe != "sandbox":
+        return keys, None
+    console.say("\nCreating the Stripe sandbox (this can take a moment)...")
+    sandbox = cli.create_sandbox(s.name, s.stripe_email)
+    return sandbox.keys, sandbox
+
+
+def print_report(console: Console, root: Path, report: Report, dry_run: bool) -> None:
+    verb = "Would update" if dry_run else "Updated"
+    console.say(f"\n{verb} {report.files} files.")
+    if report.google:
+        console.say("Sign in with Google pre-configured in: " + ", ".join(report.google))
+    if report.landing:
+        console.say("Landing page and SEO configured in: " + ", ".join(report.landing))
+    if report.apple:
+        console.say(f"Apple team id set in {APP_CONFIG}")
+    if report.theme.changed:
+        console.say(f"Dark mode: {verb.lower()} " + ", ".join(report.theme.changed))
+    for w in report.theme.warnings:
+        console.say(f"Warning: {w}")
+    if report.activity:
+        console.say(f"MainActivity.kt -> {report.activity.relative_to(root)}")
+
+
+def print_stripe_result(console: Console, root: Path, report: Report, sandbox: stripe.Sandbox | None, mode: str) -> None:
+    if mode == "none":
+        console.say("Stripe: billing is off. Re-run with --stripe sandbox|keys on a fresh copy, or fill in the STRIPE_* "
+                    "variables from .env.example (README: Billing).")
+        return
+    console.say(f".env: wrote {', '.join(report.env_written) or 'nothing'} (mode 600; git-ignored)")
+    if report.env_kept:
+        console.say(f"Warning: kept the existing non-empty value of {', '.join(report.env_kept)} in .env")
+    if not stripe.env_is_ignored(root):
+        console.say("Warning: .gitignore does not list .env: do not commit it.")
+    if sandbox:
+        console.say(f"\nStripe sandbox created ({'in your account' if sandbox.managed else 'claimable'}).")
+        if sandbox.claim_url:
+            console.say(f"  Claim URL: {sandbox.claim_url}")
+        if sandbox.expires:
+            console.say(f"  Expires:   {sandbox.expires}")
+        if not sandbox.managed:
+            console.say("\n  " + stripe.CLAIM_WARNING)
+        if not sandbox.keys.publishable_key:
+            console.say("  No publishable key was returned; hosted Checkout does not need one.")
+    console.say("\n" + stripe.WEBHOOK_HINT)
+
+
+NEXT_STEPS = (
+    "  1. Set JWT_SECRET, WEBAUTHN_RP_ID and WEBAUTHN_RP_ORIGINS for each environment.\n"
+    "  2. Add CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets and PUBLIC_API_URL / API_BASE_URL variables.\n"
+    "  3. Optional: Sign in with Google (disabled until GOOGLE_CLIENT_IDS is set), see README.\n"
+    "  4. Replace the placeholder copy and images in backend/conf/landing.json (see README: Customise your landing page).\n"
+    "  5. Store release (optional): edit the listing placeholders and see docs/STORES.md (README: ASO).\n"
+    "  6. Work through docs/NEW_PROJECT_CHECKLIST.md: brand colours on every page and in the emails, password\n"
+    "     manager friendly forms, a real mail provider, monitoring and SEO.\n"
+    "  7. Billing (optional): see README: Billing. Production needs live keys set as secrets, never in the repo.\n"
+    "  8. git add -A && git commit -m 'chore: initialise project from template'"
+)
+
+
+def already_initialised(root: Path) -> bool:
+    go_mod = root / "backend" / "go.mod"
+    return go_mod.exists() and TEMPLATE_GO_MODULE not in go_mod.read_text()
+
+
+def collect_answers(args: argparse.Namespace, console: Console, cli: stripe.StripeCli, interactive: bool) -> wizard.Answers:
+    answers = wizard.Wizard(args, console, cli, interactive).run()
+    if answers.missing:
+        console.say("\nMissing required values for non-interactive mode: " + ", ".join(sorted(set(answers.missing))))
+    return answers
+
+
+def validation_errors(answers: wizard.Answers) -> list[str]:
+    errors = answers.settings.validate()
+    if answers.settings.stripe == "keys":
+        errors += answers.keys.problems()
+    return errors
+
+
+EXIT_ABORTED, EXIT_INVALID, EXIT_STRIPE, EXIT_INTERRUPTED = 1, 2, 3, 130
+
+
+def main(argv: list[str] | None = None, root: Path = ROOT, ask=prompt, ask_secret=getpass.getpass, out=print,
+         cli: stripe.StripeCli | None = None) -> int:
+    """`ask`, `ask_secret`, `out` and `cli` are injected so tests run the wizard without a terminal or Stripe."""
     args = parse_args(argv)
+    console, cli = Console(ask, ask_secret, out), cli or stripe.StripeCli()
     if already_initialised(root):
-        print("This project is already initialised (backend/go.mod no longer uses the template module).")
-        return 1
+        console.say("This project is already initialised (backend/go.mod no longer uses the template module).")
+        return EXIT_ABORTED
 
-    settings = resolve(args, ask)
-    errors = settings.validate()
-    if errors:
-        print("Invalid settings:\n  " + "\n  ".join(errors), file=sys.stderr)
-        return 2
+    applying = False
+    try:
+        answers = collect_answers(args, console, cli, interactive=not args.yes)
+        settings = answers.settings
+        errors = validation_errors(answers)
+        if errors or answers.missing:
+            console.say("\nInvalid settings:\n  " + "\n  ".join(errors or ["see the missing values above"]))
+            return EXIT_INVALID
 
-    print("Initialising project with:")
-    for f in fields(settings):
-        print(f"  {f.name:<13} {getattr(settings, f.name)}")
-    if not args.yes and not args.dry_run and ask("proceed? (y/n)", "y").lower() not in ("y", "yes"):
-        print("Aborted.")
-        return 1
+        plan = apply_project(root, settings, answers.keys, dry_run=True)
+        console.say("\nSummary: this is what will change\n" + wizard.render_table(summary_rows(root, settings, answers.keys, plan, cli, args)))
+        for warning in store_warnings(settings):
+            console.say(f"Warning: {warning}")
+        if args.dry_run:
+            console.say("\nDry run: nothing was changed and no Stripe sandbox was created.")
+            return 0
+        if not args.yes and not console.yes_no("\nApply these changes?", True):
+            console.say("Aborted: nothing was changed.")
+            return EXIT_ABORTED
 
-    count = rewrite_files(root, settings.replacements(), args.dry_run)
-    google_files = configure_google(root, settings, args.dry_run)
-    landing_files = configure_landing(root, settings, args.dry_run)
-    apple = configure_apple(root, settings, args.dry_run)
-    activity = move_main_activity(root, settings.bundle_id, args.dry_run)
-    verb = "Would update" if args.dry_run else "Updated"
-    print(f"{verb} {count} files.")
-    if google_files:
-        print("Sign in with Google pre-configured in: " + ", ".join(google_files))
-    if landing_files:
-        print("Landing page and SEO configured in: " + ", ".join(landing_files))
-    if apple:
-        print(f"Apple team id set in {APP_CONFIG}")
-    for warning in store_warnings(settings):
-        print(f"Warning: {warning}")
-    if activity:
-        print(f"MainActivity.kt -> {activity.relative_to(root)}")
-    if args.dry_run:
+        applying = True
+        try:
+            keys, sandbox = provision_stripe(settings, answers.keys, cli, console)
+        except stripe.StripeSetupError as e:
+            console.say(f"\nStripe setup failed: {e}\nNothing in the project was changed. Fix it, or re-run with --stripe none.")
+            return EXIT_STRIPE
+        report = apply_project(root, settings, keys, dry_run=False)
+        print_report(console, root, report, dry_run=False)
+        print_stripe_result(console, root, report, sandbox, settings.stripe)
+        if not args.skip_docs:
+            console.say(f"Swagger docs: {regenerate_docs(root)}")
+        if not args.keep_generator:
+            remove_generator(root)
+        console.say("\nDone. Next steps:\n" + NEXT_STEPS)
         return 0
-
-    if not args.skip_docs:
-        print(f"Swagger docs: {regenerate_docs(root)}")
-    if not args.keep_generator:
-        remove_generator(root)
-
-    print(
-        "\nDone. Next steps:\n"
-        "  1. Set JWT_SECRET, WEBAUTHN_RP_ID and WEBAUTHN_RP_ORIGINS for each environment.\n"
-        "  2. Add CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets and PUBLIC_API_URL / API_BASE_URL variables.\n"
-        "  3. Optional: Sign in with Google (disabled until GOOGLE_CLIENT_IDS is set), see README.\n"
-        "  4. Replace the placeholder copy and images in backend/conf/landing.json (see README: Customise your landing page).\n"
-        "  5. Store release (optional): edit the listing placeholders and see docs/STORES.md (README: ASO).\n"
-        "  6. Work through docs/NEW_PROJECT_CHECKLIST.md: brand colours on every page and in the emails, password\n"
-        "     manager friendly forms, a real mail provider, monitoring and SEO.\n"
-        "  7. git add -A && git commit -m 'chore: initialise project from template'"
-    )
-    return 0
+    except WizardError as e:
+        console.say(f"\nError: {e}")
+        return EXIT_INVALID
+    except (KeyboardInterrupt, EOFError) as e:
+        if applying:
+            console.say("\nInterrupted while applying: the project may be partly changed. Check `git status` / `git diff`.")
+        else:
+            reason = " (no input available: use --yes with flags for unattended runs)" if isinstance(e, EOFError) else ""
+            console.say(f"\nAborted{reason}: nothing was changed.")
+        return EXIT_INTERRUPTED
 
 
 if __name__ == "__main__":

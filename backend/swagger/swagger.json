@@ -693,6 +693,64 @@
                 }
             }
         },
+        "/billing/checkout": {
+            "post": {
+                "tags": [
+                    "billing"
+                ],
+                "description": "Creates a hosted Checkout session for the configured price (STRIPE_PRICE_ID, or STRIPE_AMOUNT/STRIPE_CURRENCY for one-off payments) and returns its URL. The client never chooses the amount. In mock mode the URL is the success page.\n\u003cbr\u003e",
+                "operationId": "BillingController.CreateCheckout",
+                "parameters": [
+                    {
+                        "in": "body",
+                        "name": "body",
+                        "description": "Checkout mode (default payment)",
+                        "schema": {
+                            "$ref": "#/definitions/dto.CheckoutRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/dto.CheckoutResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized"
+                    },
+                    "422": {
+                        "description": "validation_error"
+                    },
+                    "503": {
+                        "description": "billing_disabled"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/billing/config": {
+            "get": {
+                "tags": [
+                    "billing"
+                ],
+                "description": "Public configuration so clients know whether to show a \"Buy\" button. The publishable key is not a secret. enabled=false until STRIPE_SECRET_KEY is set (or STRIPE_MOCK_MODE is on in dev).\n\u003cbr\u003e",
+                "operationId": "BillingController.BillingConfig",
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/dto.BillingConfigResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/me/": {
             "get": {
                 "tags": [
@@ -1016,6 +1074,29 @@
                     }
                 ]
             }
+        },
+        "/webhooks/stripe": {
+            "post": {
+                "tags": [
+                    "webhooks"
+                ],
+                "description": "Verifies the Stripe-Signature header (HMAC-SHA256, 5 minute tolerance) against the raw body. Unknown event types are acknowledged with 200 so Stripe does not retry them; a bad signature is 401, billing not configured is 503 and handler failures are 5xx (Stripe retries).\n\u003cbr\u003e",
+                "operationId": "WebhookController.StripeWebhook",
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Message"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized"
+                    },
+                    "503": {
+                        "description": "billing_disabled"
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -1111,6 +1192,29 @@
                 }
             }
         },
+        "dto.BillingConfigResponse": {
+            "title": "BillingConfigResponse",
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "false while Stripe is not configured (and mock mode is off)",
+                    "type": "boolean"
+                },
+                "mock": {
+                    "description": "true when checkout is simulated locally; no payment is taken",
+                    "type": "boolean"
+                },
+                "publishable_key": {
+                    "description": "Stripe publishable key (pk_...), not a secret; empty when unset",
+                    "type": "string",
+                    "example": "pk_test_..."
+                },
+                "subscriptions": {
+                    "description": "true when a Stripe price id is configured, so mode=subscription works",
+                    "type": "boolean"
+                }
+            }
+        },
         "dto.CeremonyResponse": {
             "title": "CeremonyResponse",
             "type": "object",
@@ -1132,6 +1236,31 @@
                     "type": "string"
                 },
                 "new_password": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CheckoutRequest": {
+            "title": "CheckoutRequest",
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "description": "payment (default) or subscription",
+                    "type": "string",
+                    "example": "payment"
+                }
+            }
+        },
+        "dto.CheckoutResponse": {
+            "title": "CheckoutResponse",
+            "type": "object",
+            "properties": {
+                "session_id": {
+                    "type": "string",
+                    "example": "cs_test_a1b2c3"
+                },
+                "url": {
+                    "description": "Redirect the browser here",
                     "type": "string"
                 }
             }
@@ -1566,6 +1695,14 @@
         {
             "name": "me",
             "description": "MeController handles the authenticated user's own account.\n"
+        },
+        {
+            "name": "billing",
+            "description": "BillingController serves the billing endpoints: the public configuration and the authenticated\ncheckout (a single namespace so bee generates one swagger tag; auth is applied per action).\n"
+        },
+        {
+            "name": "webhooks",
+            "description": "WebhookController receives Stripe webhook events.\n"
         },
         {
             "name": "admin",

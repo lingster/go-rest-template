@@ -19,7 +19,8 @@ All three projects MUST follow this contract exactly. Base path: `/api/v1`. JSON
   `token_expired`(401), `email_not_verified`(403), `account_disabled`(403), `forbidden`(403),
   `invalid_mfa_code`(401), `not_found`(404), `conflict`(409), `rate_limited`(429), `internal_error`(500),
   `reauthentication_required`(403: the operation needs a recent sign-in; sign in again and retry),
-  `account_exists_sign_in_required`(409, `POST /auth/google` only: see below).
+  `account_exists_sign_in_required`(409, `POST /auth/google` only: see below),
+  `billing_disabled`(503, billing endpoints while Stripe is not configured), `billing_unavailable`(502).
 - `rate_limited` is also returned per **account** (from any IP) after 10 second-factor or current-password attempts
   in 15 minutes (`/auth/login/2fa`, `/me/2fa/*`, `/me/change-password`).
 - `POST /auth/login` returns `rate_limited` (429) once **failed** password checks reach 10 per 15 minutes for the same
@@ -70,6 +71,9 @@ Refresh token: random opaque string, stored hashed (SHA-256) in DB, rotated on e
 | POST | `/auth/login/2fa` | `{mfa_token, code}` (TOTP 6 digits or recovery code) | 200 AuthResponse |
 | GET | `/auth/providers` | – | 200 `{"google": {"enabled": bool, "web_client_id": "..."}}` (public) |
 | POST | `/auth/google` | `{id_token}` (Google ID token) | 200 AuthResponse **or** MfaChallenge; 401 `invalid_token`; 404 `google_signin_disabled`; 409 `account_exists_sign_in_required` |
+| GET | `/billing/config` | – | 200 `{"enabled","mock","publishable_key","subscriptions"}` (public; `enabled=false` while Stripe is not configured) |
+| POST | `/billing/checkout` | `{mode?}` (`payment` default, or `subscription`), Bearer | 200 `{session_id, url}` (redirect the browser to `url`); 422 `validation_error`; 503 `billing_disabled`. The amount/price is server config, never client input |
+| POST | `/webhooks/stripe` | raw Stripe event + `Stripe-Signature` | 200 `{message}` (unknown event types are acknowledged); 401 bad signature; 503 `billing_disabled`; 5xx when a handler fails so Stripe retries |
 | POST | `/auth/refresh` | `{refresh_token}`, or none with the cookie | 200 Tokens |
 | POST | `/auth/logout` | `{refresh_token}`, or none with the cookie | 204 (idempotent) |
 | POST | `/auth/verify-email` | `{token}` | 200 `{message}` |
@@ -171,7 +175,10 @@ prod), `COOKIE_SECURE` (true in prod), `COOKIE_DOMAIN` (empty = host-only),
 `WEBAUTHN_RP_ID` (localhost), `WEBAUTHN_RP_NAME`, `WEBAUTHN_RP_ORIGINS` (comma list),
 `ADMIN_EMAIL` / `ADMIN_PASSWORD` (seed an admin on first start if set),
 `GOOGLE_CLIENT_IDS` (comma list of web/iOS/Android OAuth client IDs, first = web; empty disables Google sign-in),
-`REAUTH_MAX_AGE` (10m), `SMTP_REQUIRE_TLS` (true in prod), `SWAGGER_ENABLED` (true; false in prod).
+`REAUTH_MAX_AGE` (10m), `SMTP_REQUIRE_TLS` (true in prod), `SWAGGER_ENABLED` (true; false in prod),
+optional Stripe billing: `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_MOCK_MODE`
+(default true in dev while no secret key is set; refused in prod), `STRIPE_PRICE_ID`, `STRIPE_AMOUNT` (minor units),
+`STRIPE_CURRENCY` (usd), `STRIPE_PRODUCT_NAME`.
 
 ## Repository layout
 

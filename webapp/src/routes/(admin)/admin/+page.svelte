@@ -39,11 +39,9 @@
 
 	<dl class="grid grid-cols-2 gap-4 lg:grid-cols-4">
 		{#each tiles as t (t.label)}
-			<div
-				class="rounded-xl bg-white p-4 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
-			>
-				<dt class="text-sm text-slate-500 dark:text-slate-400">{t.label}</dt>
-				<dd class="mt-1 text-3xl font-semibold">{t.value}</dd>
+			<div class="surface p-4">
+				<dt class="text-sm text-muted">{t.label}</dt>
+				<dd class="mt-1 text-2xl font-semibold sm:text-3xl">{t.value}</dd>
 			</div>
 		{/each}
 	</dl>

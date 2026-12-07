@@ -26,13 +26,13 @@
 		They will not be shown again.
 	</Alert>
 	<ul
-		class="grid grid-cols-2 gap-2 rounded-md bg-slate-100 p-3 font-mono text-sm dark:bg-slate-800"
+		class="grid grid-cols-1 gap-2 rounded-md bg-surface-2 p-3 font-mono text-sm text-text min-[400px]:grid-cols-2"
 	>
 		{#each codes as code (code)}
 			<li>{code}</li>
 		{/each}
 	</ul>
-	<div class="flex gap-2">
+	<div class="flex flex-wrap gap-2">
 		<Button variant="secondary" onclick={copy}>{copied ? 'Copied' : 'Copy'}</Button>
 		<Button onclick={ondismiss}>I have saved them</Button>
 	</div>

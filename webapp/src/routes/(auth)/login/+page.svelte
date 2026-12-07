@@ -118,7 +118,7 @@
 		<Button type="submit" fullWidth {loading}>Sign in</Button>
 	</form>
 
-	<div class="relative text-center text-xs text-slate-500">or</div>
+	<div class="relative text-center text-xs text-muted">or</div>
 	<Button variant="secondary" fullWidth loading={passkeyLoading} onclick={signInWithPasskey}>
 		Sign in with passkey
 	</Button>

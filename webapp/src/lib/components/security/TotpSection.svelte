@@ -104,7 +104,14 @@
 				<p class="text-sm">
 					Scan this QR code with your authenticator app, then enter the 6-digit code to confirm.
 				</p>
-				<img src={qr} alt="TOTP QR code" width="192" height="192" class="rounded-md bg-white p-1" />
+				<!-- QR codes need a white quiet zone in every colour scheme. -->
+				<img
+					src={qr}
+					alt="TOTP QR code"
+					width="192"
+					height="192"
+					class="rounded-md bg-white p-1 ring-1 ring-border"
+				/>
 				<p class="text-sm break-all">
 					Or enter this key manually: <code class="font-mono">{setup.secret}</code>
 				</p>
@@ -117,7 +124,7 @@
 					required
 					bind:value={code}
 				/>
-				<div class="flex gap-2">
+				<div class="flex flex-wrap gap-2">
 					<Button type="submit" {loading}>Confirm and enable</Button>
 					<Button variant="ghost" onclick={() => reset()}>Cancel</Button>
 				</div>
@@ -141,7 +148,7 @@
 					required
 					bind:value={code}
 				/>
-				<div class="flex gap-2">
+				<div class="flex flex-wrap gap-2">
 					<Button type="submit" variant="danger" {loading}>Disable 2FA</Button>
 					<Button variant="ghost" onclick={() => reset()}>Cancel</Button>
 				</div>
@@ -157,7 +164,7 @@
 					required
 					bind:value={code}
 				/>
-				<div class="flex gap-2">
+				<div class="flex flex-wrap gap-2">
 					<Button type="submit" {loading}>Generate new codes</Button>
 					<Button variant="ghost" onclick={() => reset()}>Cancel</Button>
 				</div>

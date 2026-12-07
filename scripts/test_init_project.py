@@ -1,9 +1,10 @@
 """Tests for init_project.py: run it on a copy of the repo and check the result.
 
-    python3 -m unittest discover -s scripts -v
+    uv run python -m unittest discover -s scripts -v     # or: uv run --with pytest pytest scripts
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import init_project as ip  # noqa: E402
+from test_init_stripe import CLAIM, CLAIMABLE_PROFILE, LOGGED_IN_PROFILE, PK, SK, WH, FakeRunner, fake_cli  # noqa: E402
+from test_init_theme import APP_HTML, LAYOUT_CSS  # noqa: E402
+from test_init_wizard import Script  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 OLD_NAMES = ("go-rest-template", "Go REST Template", "SaaS Starter", "saas_app", "saasApp", "saas-webapp", "com.example")
@@ -80,7 +84,7 @@ class InitProjectTests(unittest.TestCase):
     def run_init(self, *extra):
         argv = ["--yes", "--skip-docs", "--name", "6-Pack App", "--owner", "acme", "--author", "Acme Ltd",
                 "--email", "dev@acme.test", *extra]
-        return ip.main(argv, root=self.root, ask=lambda *_: "")
+        return ip.main(argv, root=self.root, ask=lambda *_: "", out=lambda *_: None)
 
     def test_renames_everything(self):
         self.assertEqual(self.run_init(), 0)
@@ -222,6 +226,267 @@ class InitProjectTests(unittest.TestCase):
         self.assertEqual(self.run_init(), 0)
         result = subprocess.run(["go", "build", "./..."], cwd=self.root / "backend", capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class FlowTests(unittest.TestCase):
+    """The whole script on a copy of the repo: wizard, summary, dark-mode and Stripe options, exit codes."""
+
+    BASE = ("--skip-docs", "--name", "Demo Shop", "--owner", "acme", "--author", "Acme Ltd", "--email", "dev@acme.test")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = copy_repo(Path(self.tmp.name))
+        self.addCleanup(self.tmp.cleanup)
+        self.out: list[str] = []
+
+    def add_theme_fixtures(self):
+        """The webapp theme files come from another branch; stand them in so the toggle has something to edit."""
+        src = self.root / "webapp/src"
+        (src / "lib/theme").mkdir(parents=True, exist_ok=True)
+        (src / "lib/theme/dark.css").write_text(":root { color-scheme: dark; }\n")
+        (src / "routes/layout.css").write_text(LAYOUT_CSS)
+        (src / "app.html").write_text(APP_HTML)
+
+    def run_main(self, *argv, script=None, cli=None):
+        script = script or Script()
+        code = ip.main(list(argv), root=self.root, ask=script.ask, ask_secret=script.ask_secret,
+                       out=self.out.append, cli=cli or fake_cli(FakeRunner()))
+        return code
+
+    @property
+    def transcript(self) -> str:
+        return "\n".join(self.out)
+
+    def go_mod(self) -> str:
+        return (self.root / "backend/go.mod").read_text()
+
+    def css(self) -> str:
+        return (self.root / "webapp/src/routes/layout.css").read_text()
+
+    # --- non-interactive mode ---
+    def test_the_documented_command_runs_without_prompts(self):
+        self.add_theme_fixtures()
+        code = self.run_main("--name", "6-Pack App", "--owner", "lingster", "--yes", "--dark-mode", "no", "--stripe", "none", "--skip-docs",
+                             script=Script())  # Script() raises if anything is asked
+        self.assertEqual(code, 0, self.transcript)
+        self.assertIn("module github.com/lingster/6-pack-app/backend", self.go_mod())
+
+    def test_non_interactive_alias_and_missing_required_values(self):
+        before = self.go_mod()
+        self.assertEqual(self.run_main("--non-interactive", "--skip-docs", "--owner", "acme"), 2)
+        self.assertIn("Missing required values for non-interactive mode: --name", self.transcript)
+        self.assertEqual(self.go_mod(), before)
+        self.assertEqual(self.run_main("--non-interactive", "--skip-docs", "--name", "X"), 2)
+
+    def test_non_interactive_reports_invalid_values_clearly(self):
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--slug", "Bad Slug", "--stripe", "keys"), 2)
+        self.assertIn("--slug 'Bad Slug' is invalid", self.transcript)
+        self.assertIn("stripe secret key is required", self.transcript)
+
+    # --- dry run ---
+    def test_dry_run_prints_the_plan_and_changes_nothing(self):
+        self.add_theme_fixtures()
+        runner = FakeRunner(CLAIMABLE_PROFILE)
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and ".git" not in p.parts}
+        code = self.run_main("--yes", "--dry-run", *self.BASE, "--dark-mode", "no", "--stripe", "sandbox", "--stripe-email", "me@acme.test",
+                             cli=fake_cli(runner))
+        self.assertEqual(code, 0, self.transcript)
+        after = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and ".git" not in p.parts}
+        self.assertEqual(before, after)
+        self.assertEqual(runner.created(), [], "dry run must not create a sandbox")
+        self.assertFalse((self.root / ".env").exists())
+        for expected in ("Summary", "Demo Shop", "light only", "stripe --non-interactive sandboxes create".replace("--non-interactive sandboxes create", "sandboxes create"),
+                         "Dry run: nothing was changed"):
+            self.assertIn(expected, self.transcript)
+
+    def test_dry_run_warns_when_the_stripe_cli_is_missing(self):
+        self.assertEqual(self.run_main("--yes", "--dry-run", *self.BASE, "--stripe", "sandbox", "--stripe-email", "a@b.co",
+                                       cli=fake_cli(FakeRunner(), installed=False)), 0)
+        self.assertIn("NOT installed", self.transcript)
+
+    # --- dark mode ---
+    def test_light_only_by_default(self):
+        self.add_theme_fixtures()
+        self.assertEqual(self.run_main("--yes", *self.BASE), 0, self.transcript)
+        self.assertFalse((self.root / "webapp/src/lib/theme/dark.css").exists())
+        self.assertNotIn("dark.css", self.css())
+        self.assertNotIn("theme:dark", self.css())
+        self.assertIn('content="light"', (self.root / "webapp/src/app.html").read_text())
+
+    def test_dark_mode_yes_keeps_the_module_and_strips_markers(self):
+        self.add_theme_fixtures()
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--dark-mode", "yes"), 0, self.transcript)
+        self.assertTrue((self.root / "webapp/src/lib/theme/dark.css").exists())
+        self.assertIn("@import '../lib/theme/dark.css';", self.css())
+        self.assertNotIn("theme:dark", self.css())
+        self.assertIn('content="light dark"', (self.root / "webapp/src/app.html").read_text())
+
+    def _strip_theme_module(self):
+        """Simulate a project without the opt-in dark module (no dark.css, no marker block)."""
+        (self.root / "webapp/src/lib/theme/dark.css").unlink(missing_ok=True)
+        for css in (self.root / "webapp/src").rglob("*.css"):
+            text = css.read_text()
+            if "theme:dark:start" in text:
+                css.write_text(re.sub(r"/\* theme:dark:start \*/.*?/\* theme:dark:end \*/\n?", "", text, flags=re.S))
+
+    def test_dark_mode_without_theme_files_warns_but_succeeds(self):
+        self._strip_theme_module()
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--dark-mode", "no"), 0, self.transcript)
+        self.assertIn("Warning: dark mode", self.transcript)
+
+    def test_light_only_removes_shipped_dark_module(self):
+        dark = self.root / "webapp/src/lib/theme/dark.css"
+        if not dark.exists():
+            self.skipTest("template copy has no dark module")
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--dark-mode", "no"), 0, self.transcript)
+        self.assertFalse(dark.exists())
+        for css in (self.root / "webapp/src").rglob("*.css"):
+            self.assertNotIn("theme:dark", css.read_text(), css)
+        self.assertRegex((self.root / "webapp/src/app.html").read_text(), r'content="light"[^>]*data-theme-meta|data-theme-meta[^>]*content="light"')
+
+    # --- stripe ---
+    def test_stripe_none_writes_no_env_file(self):
+        runner = FakeRunner()
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--stripe", "none", cli=fake_cli(runner)), 0)
+        self.assertFalse((self.root / ".env").exists())
+        self.assertEqual(runner.calls, [], "the Stripe CLI is not touched when billing is off")
+        self.assertIn("billing is off", self.transcript)
+
+    def test_stripe_keys_from_flags_are_written_masked_and_private(self):
+        code = self.run_main("--yes", *self.BASE, "--stripe", "keys", "--stripe-secret-key", SK, "--stripe-publishable-key", PK,
+                             "--stripe-webhook-secret", WH)
+        self.assertEqual(code, 0, self.transcript)
+        env = (self.root / ".env").read_text()
+        self.assertRegex(env, rf"(?m)^STRIPE_SECRET_KEY={SK}$")
+        self.assertRegex(env, rf"(?m)^STRIPE_PUBLISHABLE_KEY={PK}$")
+        self.assertRegex(env, rf"(?m)^STRIPE_WEBHOOK_SECRET={WH}$")
+        self.assertIn("POSTGRES_USER=app", env, ".env starts from .env.example")
+        self.assertEqual((self.root / ".env").stat().st_mode & 0o777, 0o600)
+        for secret in (SK, PK, WH):
+            self.assertNotIn(secret, self.transcript)
+        self.assertIn("sk_test_…abcd", self.transcript)
+
+    def test_stripe_keys_typed_at_a_hidden_prompt(self):
+        # tagline, site url, slug, author, email, derive names (default), google n, dark n, menu "keys", apple team, confirm
+        script = Script(["", "", "", "", "", "", "n", "n", "keys", "", "y"], secrets=[SK, "", ""])
+        code = self.run_main("--skip-docs", "--name", "Demo Shop", "--owner", "acme", script=script)
+        self.assertEqual(code, 0, self.transcript)
+        self.assertRegex((self.root / ".env").read_text(), rf"(?m)^STRIPE_SECRET_KEY={SK}$")
+        self.assertNotIn(SK, self.transcript + "".join(label for label, _ in script.prompts))
+
+    def test_stripe_keys_from_the_environment(self):
+        import os
+        old = os.environ.get("STRIPE_SECRET_KEY")
+        os.environ["STRIPE_SECRET_KEY"] = SK
+        self.addCleanup(lambda: os.environ.pop("STRIPE_SECRET_KEY") if old is None else os.environ.__setitem__("STRIPE_SECRET_KEY", old))
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--stripe", "keys"), 0, self.transcript)
+        self.assertRegex((self.root / ".env").read_text(), rf"(?m)^STRIPE_SECRET_KEY={SK}$")
+
+    def test_stripe_sandbox_claimable(self):
+        runner = FakeRunner(profile="", create_stdout="ok", profile_after_create=CLAIMABLE_PROFILE)
+        code = self.run_main("--yes", *self.BASE, "--stripe", "sandbox", "--stripe-email", "me@acme.test", cli=fake_cli(runner))
+        self.assertEqual(code, 0, self.transcript)
+        self.assertEqual(runner.created(), [["/fake/bin/stripe", "sandboxes", "create", "--non-interactive", "--email", "me@acme.test"]])
+        env = (self.root / ".env").read_text()
+        self.assertRegex(env, r"(?m)^STRIPE_SECRET_KEY=rkcs_test_\w+$")
+        self.assertIn(CLAIM, self.transcript)
+        self.assertIn("2026-12-13", self.transcript)
+        self.assertIn("CLAIM THE SANDBOX", self.transcript)
+        self.assertIn("charges_enabled=false", self.transcript)
+        self.assertNotIn("rkcs_test_FAKE", self.transcript, "keys are never printed unmasked")
+        self.assertIn("stripe listen", self.transcript)
+
+    def test_stripe_sandbox_managed_when_logged_in(self):
+        runner = FakeRunner(LOGGED_IN_PROFILE, create_stdout=f'{{"id":"acct_9","secret_key":"{SK}","publishable_key":"{PK}"}}')
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--stripe", "sandbox", cli=fake_cli(runner)), 0, self.transcript)
+        self.assertEqual(runner.created(), [["/fake/bin/stripe", "sandboxes", "create", "--non-interactive", "Demo Shop"]])
+        self.assertRegex((self.root / ".env").read_text(), rf"(?m)^STRIPE_PUBLISHABLE_KEY={PK}$")
+        self.assertNotIn("CLAIM THE SANDBOX", self.transcript)
+
+    def test_stripe_sandbox_failure_changes_nothing(self):
+        before = self.go_mod()
+        runner = FakeRunner(CLAIMABLE_PROFILE, create_rc=1, create_stderr="network down")
+        code = self.run_main("--yes", *self.BASE, "--stripe", "sandbox", "--stripe-email", "a@b.co", cli=fake_cli(runner))
+        self.assertEqual(code, ip.EXIT_STRIPE)
+        self.assertEqual(self.go_mod(), before)
+        self.assertFalse((self.root / ".env").exists())
+        self.assertIn("network down", self.transcript)
+        self.assertTrue((self.root / "scripts/init_project.py").exists(), "the generator stays so the run can be retried")
+
+    def test_existing_env_value_is_kept(self):
+        (self.root / ".env").write_text("STRIPE_SECRET_KEY=sk_test_" "EXISTING0123456789\n")
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--stripe", "keys", "--stripe-secret-key", SK), 0)
+        self.assertIn("sk_test_" "EXISTING0123456789", (self.root / ".env").read_text())
+        self.assertIn("kept the existing", self.transcript)
+
+    def test_live_keys_are_refused(self):
+        self.assertEqual(self.run_main("--yes", *self.BASE, "--stripe", "keys", "--stripe-secret-key", "sk_live_" "FAKEabcdefgh1234"), 2)
+        self.assertIn("live keys are refused", self.transcript)
+        self.assertNotIn("sk_live_" "FAKEabcdefgh1234", self.transcript)
+
+    # --- interactive session ---
+    def test_interactive_session_end_to_end(self):
+        self.add_theme_fixtures()
+        script = Script(
+            ["Demo Shop", "Sell more", "https://demo.test", "acme", "", "Acme Ltd", "dev@acme.test",
+             "y", "n", "yes", "none", "",  # derive names, no google, dark mode yes, stripe none, no apple team
+             "y"])  # confirm
+        self.assertEqual(self.run_main("--skip-docs", script=script), 0, self.transcript)
+        self.assertIn("Step 1/7: Project", self.transcript)
+        self.assertIn("Summary: this is what will change", self.transcript)
+        self.assertIn("Apply these changes? [Y/n]", script.labels())
+        self.assertIn("module github.com/acme/demo-shop/backend", self.go_mod())
+        self.assertTrue((self.root / "webapp/src/lib/theme/dark.css").exists())
+        self.assertFalse((self.root / "scripts").exists())
+
+    def test_declining_the_summary_changes_nothing(self):
+        before = self.go_mod()
+        script = Script(["Demo", "", "", "acme", "", "", "", "y", "n", "n", "none", "", "n"])
+        self.assertEqual(self.run_main("--skip-docs", script=script), ip.EXIT_ABORTED)
+        self.assertEqual(self.go_mod(), before)
+        self.assertIn("Aborted: nothing was changed", self.transcript)
+        self.assertTrue((self.root / "scripts").exists())
+
+    def test_ctrl_c_exits_cleanly_without_modifying_anything(self):
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and ".git" not in p.parts}
+
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        code = ip.main(["--skip-docs"], root=self.root, ask=interrupt, out=self.out.append, cli=fake_cli(FakeRunner()))
+        self.assertEqual(code, ip.EXIT_INTERRUPTED)
+        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and ".git" not in p.parts})
+        self.assertIn("nothing was changed", self.transcript)
+
+    def test_ctrl_c_at_the_confirmation_prompt(self):
+        answers = iter(["Demo", "", "", "acme", "", "", "", "y", "n", "n", "none", ""])
+
+        def ask(label, default):
+            try:
+                return next(answers)
+            except StopIteration:
+                raise KeyboardInterrupt from None
+
+        before = self.go_mod()
+        self.assertEqual(ip.main(["--skip-docs"], root=self.root, ask=ask, out=self.out.append, cli=fake_cli(FakeRunner())), 130)
+        self.assertEqual(self.go_mod(), before)
+
+    def test_closed_stdin_aborts_with_a_hint(self):
+        def eof(*_):
+            raise EOFError
+
+        code = ip.main(["--skip-docs"], root=self.root, ask=eof, out=self.out.append, cli=fake_cli(FakeRunner()))
+        self.assertEqual(code, 130)
+        self.assertIn("--yes", self.transcript)
+
+    # --- copier ---
+    def test_copier_task_passes_the_new_answers_as_flags(self):
+        text = (REPO / "copier.yml").read_text()
+        for flag in ("--dark-mode", "--stripe", "--stripe-email"):
+            self.assertIn(f"- {flag}\n", text)
+        for question in ("dark_mode:", "stripe:", "stripe_email:"):
+            self.assertIn(f"\n{question}\n", text)
+        self.assertNotIn("--stripe-secret-key", text, "copier echoes task arguments, so secrets must come from the environment")
 
 
 if __name__ == "__main__":

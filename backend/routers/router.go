@@ -22,6 +22,12 @@ func init() {
 			web.NSBefore(filters.Authenticate),
 			web.NSInclude(&controllers.MeController{}),
 		),
+		web.NSNamespace("/billing",
+			web.NSInclude(&controllers.BillingController{}), // /config is public; /checkout authenticates itself
+		),
+		web.NSNamespace("/webhooks",
+			web.NSInclude(&controllers.WebhookController{}),
+		),
 		web.NSNamespace("/admin",
 			web.NSBefore(filters.Authenticate, filters.RequireAdmin),
 			web.NSInclude(&controllers.AdminController{}),

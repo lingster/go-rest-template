@@ -82,7 +82,27 @@ type Config struct {
 	// LandingStoreLinksLive shows the App Store / Google Play buttons on the landing page
 	// (LANDING_STORE_LINKS_LIVE); off until the apps are public, when "Coming soon" is shown instead.
 	LandingStoreLinksLive bool
+
+	// Stripe billing is optional and inert while unconfigured (see Config.BillingEnabled).
+	StripeSecretKey      string
+	StripePublishableKey string
+	StripeWebhookSecret  string
+	StripeAPIBaseURL     string
+	// StripeMockMode simulates Checkout locally (STRIPE_MOCK_MODE, default on in dev while no secret key is set).
+	StripeMockMode bool
+	// StripePriceID is the Stripe Price used for checkout; required for subscriptions. When empty, one-off
+	// payments fall back to StripeAmount / StripeCurrency / StripeProductName.
+	StripePriceID     string
+	StripeAmount      int // minor units (cents/pence)
+	StripeCurrency    string
+	StripeProductName string
 }
+
+// StripeEnabled reports whether a real Stripe secret key is configured.
+func (c *Config) StripeEnabled() bool { return c.StripeSecretKey != "" }
+
+// BillingEnabled reports whether the billing endpoints are active (real keys, or mock mode).
+func (c *Config) BillingEnabled() bool { return c.StripeEnabled() || c.StripeMockMode }
 
 // GoogleEnabled reports whether Google sign-in is configured.
 func (c *Config) GoogleEnabled() bool { return len(c.GoogleClientIDs) > 0 }
@@ -121,7 +141,16 @@ func Load() (*Config, error) {
 		BcryptCost:               envInt("BCRYPT_COST", 12),
 		TrustProxy:               envBool("TRUST_PROXY", false),
 		LandingStoreLinksLive:    envBool("LANDING_STORE_LINKS_LIVE", false),
+		StripeSecretKey:          strings.TrimSpace(env("STRIPE_SECRET_KEY", "")),
+		StripePublishableKey:     strings.TrimSpace(env("STRIPE_PUBLISHABLE_KEY", "")),
+		StripeWebhookSecret:      strings.TrimSpace(env("STRIPE_WEBHOOK_SECRET", "")),
+		StripeAPIBaseURL:         strings.TrimRight(env("STRIPE_API_BASE_URL", "https://api.stripe.com"), "/"),
+		StripePriceID:            strings.TrimSpace(env("STRIPE_PRICE_ID", "")),
+		StripeAmount:             envInt("STRIPE_AMOUNT", 0),
+		StripeCurrency:           strings.ToLower(env("STRIPE_CURRENCY", "usd")),
+		StripeProductName:        env("STRIPE_PRODUCT_NAME", "Purchase"),
 	}
+	c.StripeMockMode = envBool("STRIPE_MOCK_MODE", !c.IsProd() && c.StripeSecretKey == "")
 	c.SMTPRequireTLS = envBool("SMTP_REQUIRE_TLS", c.IsProd())
 	c.SwaggerEnabled = envBool("SWAGGER_ENABLED", !c.IsProd())
 	c.CookieSecure = envBool("COOKIE_SECURE", c.IsProd())
@@ -152,6 +181,9 @@ func (c *Config) Validate() error {
 	if c.IsProd() && slices.Contains(c.CORSAllowedOrigins, "*") {
 		return errors.New("CORS_ALLOWED_ORIGINS must list explicit origins in prod, not *")
 	}
+	if c.IsProd() && c.StripeMockMode {
+		return errors.New("STRIPE_MOCK_MODE must be off in prod (no payment is taken in mock mode)")
+	}
 	return nil
 }
 
@@ -177,6 +209,9 @@ func (c *Config) Warnings() []string {
 	}
 	if c.SwaggerEnabled {
 		w = append(w, "SWAGGER_ENABLED=true in prod publishes the API surface at /swagger/")
+	}
+	if c.StripeEnabled() && c.StripeWebhookSecret == "" {
+		w = append(w, "STRIPE_SECRET_KEY is set without STRIPE_WEBHOOK_SECRET: Stripe events cannot be verified")
 	}
 	if c.AdminPassword != "" {
 		w = append(w, "ADMIN_PASSWORD is set: remove it from the environment once the admin exists")

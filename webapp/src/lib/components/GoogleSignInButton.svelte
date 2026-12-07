@@ -48,6 +48,6 @@
 </script>
 
 <div class:hidden={!visible} class="space-y-4">
-	<div class="relative text-center text-xs text-slate-500">or</div>
+	<div class="relative text-center text-xs text-muted">or</div>
 	<div bind:this={container} class="flex justify-center" data-testid="google-signin"></div>
 </div>

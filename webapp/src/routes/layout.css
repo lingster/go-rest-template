@@ -1,15 +1,107 @@
 @import 'tailwindcss';
+/* theme:dark:start */
+@import '../lib/theme/dark.css';
+/* theme:dark:end */
+
+/*
+ * Semantic colour tokens (light scheme). Components use only these utilities (bg-surface,
+ * text-muted, border-field, ...), never raw palette colours or `dark:` variants, so a colour
+ * scheme is nothing more than a different set of values for these variables.
+ * See "Theme" in webapp/README.md.
+ *
+ * Contrast (WCAG 2.2 AA): every `text-*` token meets 4.5:1 on the surfaces it is used on,
+ * `field` / `focus` meet 3:1 against the surfaces they sit on.
+ */
+@theme {
+	/* Surfaces */
+	--color-background: #f8fafc;
+	--color-surface: #ffffff;
+	--color-surface-2: #f1f5f9;
+	--color-input: #ffffff;
+	--color-scrim: rgb(15 23 42 / 0.5);
+	/* Text */
+	--color-text: #0f172a;
+	--color-muted: #475569;
+	/* Lines: border is decorative (cards, dividers), field is a UI boundary (needs 3:1) */
+	--color-border: #cbd5e1;
+	--color-field: #64748b;
+	--color-focus: #4338ca;
+	/* Brand */
+	--color-primary: #4338ca;
+	--color-primary-hover: #3730a3;
+	--color-primary-contrast: #ffffff;
+	--color-link: #4338ca;
+	/* Status: solid colour + its text, and a tinted surface for alerts */
+	--color-danger: #b91c1c;
+	--color-danger-hover: #991b1b;
+	--color-danger-contrast: #ffffff;
+	--color-danger-text: #b91c1c;
+	--color-danger-surface: #fef2f2;
+	--color-danger-border: #fca5a5;
+	--color-success-text: #166534;
+	--color-success-surface: #f0fdf4;
+	--color-success-border: #86efac;
+	--color-warning-text: #92400e;
+	--color-warning-surface: #fffbeb;
+	--color-warning-border: #fcd34d;
+	--color-info-text: #1e40af;
+	--color-info-surface: #eff6ff;
+	--color-info-border: #93c5fd;
+}
 
 @layer base {
-	body {
-		@apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
-	}
-
-	a:not([class*='bg-']) {
-		@apply text-indigo-600 hover:underline dark:text-indigo-400;
-	}
-
+	/* Light only by default: no scheme switching unless the dark module is imported above. */
 	:root {
-		color-scheme: light dark;
+		color-scheme: light;
+	}
+
+	body {
+		@apply bg-background text-text antialiased;
+	}
+
+	a {
+		@apply text-link underline underline-offset-2 hover:decoration-2;
+	}
+
+	/* Visible keyboard focus everywhere (WCAG 2.4.7 / 2.4.11); never remove without replacement. */
+	:focus-visible {
+		outline: 2px solid var(--color-focus);
+		outline-offset: 2px;
+	}
+
+	/* Keep the browser's autofill tint in the theme (otherwise it paints yellow/blue). */
+	input:-webkit-autofill,
+	input:-webkit-autofill:hover,
+	input:-webkit-autofill:focus {
+		-webkit-text-fill-color: var(--color-text);
+		caret-color: var(--color-text);
+		box-shadow: 0 0 0 1000px var(--color-input) inset;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		::before,
+		::after {
+			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 0.01ms !important;
+			scroll-behavior: auto !important;
+		}
+	}
+}
+
+@layer components {
+	/* Raised container: cards, stat tiles, panels. */
+	.surface {
+		@apply rounded-xl bg-surface shadow-xs ring-1 ring-border;
+	}
+
+	/* Text inputs and selects. Explicit colours so no OS scheme can make text unreadable. */
+	.field-control {
+		@apply block min-h-11 w-full rounded-md border border-field bg-input px-3 py-2 text-base text-text placeholder:text-muted disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-muted sm:min-h-10 sm:text-sm;
+	}
+
+	.field-control[aria-invalid='true'] {
+		@apply border-danger-text;
 	}
 }

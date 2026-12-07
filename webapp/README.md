@@ -86,6 +86,68 @@ context (HTTPS or `localhost`). Changing the RP ID invalidates every registered 
 `@simplewebauthn/browser` and passes `options.publicKey` from the contract as `optionsJSON`; the returned
 credential JSON is sent as `credential`.
 
+## Theme
+
+All colours are semantic tokens declared once in `src/routes/layout.css` (`@theme`, Tailwind 4), for
+example `bg-background`, `bg-surface`, `bg-input`, `text-text`, `text-muted`, `border-field`,
+`bg-primary` + `text-primary-contrast`, `bg-danger` + `text-danger-contrast`, and the status trios
+`bg-danger-surface text-danger-text ring-danger-border` (also `success`, `warning`, `info`). Components
+and routes use **only** these utilities: no `slate-*`/`indigo-*` palette colours and no `dark:` classes.
+That way a colour scheme is just a different set of values for the same variables.
+
+Rules the tokens (and the components) follow, so new UI inherits them:
+
+- Text meets 4.5:1 and UI boundaries (`field`) / focus rings (`focus`) meet 3:1 on the surfaces they sit on.
+- Every input sets its own text and background colour (`.field-control`), so an OS dark mode can never
+  produce dark text on a dark field. Autofill is restyled with the same tokens.
+- `:root { color-scheme: light }` and `<meta name="color-scheme">` keep native widgets (scrollbars,
+  `<select>` popups) in step with the active scheme.
+
+### Light only, or light + dark
+
+The default is **light only**. Dark mode is an opt-in module with a fixed contract, which the project
+generator relies on (do not reformat these lines):
+
+| Piece                                         | Dark enabled                                                                                                             | Light only                                                     |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `src/lib/theme/dark.css`                      | present; overrides the tokens in `@media (prefers-color-scheme: dark) { :root { } }` and sets `color-scheme: light dark` | deleted                                                        |
+| `src/routes/layout.css`                       | imports it between the markers below                                                                                     | the whole marker block is deleted                              |
+| `src/app.html` `<meta ... data-theme-meta />` | `<meta name="color-scheme" content="light dark" data-theme-meta />`                                                      | `<meta name="color-scheme" content="light" data-theme-meta />` |
+
+```css
+/* theme:dark:start */
+@import '../lib/theme/dark.css';
+/* theme:dark:end */
+```
+
+This template ships with dark mode **enabled**. Both schemes pass the contrast checks (the token pairs
+used by the components are all >= 4.5:1 / 3:1). To switch an existing project:
+
+- to light only: delete `src/lib/theme/dark.css`, delete the `theme:dark:start`..`theme:dark:end` block
+  (markers included) from `layout.css`, set the meta tag to `content="light"`;
+- to dark enabled: restore `dark.css`, the marker block and `content="light dark"`.
+
+Nothing else references the dark module, so the app builds and renders identically in light after the
+removal. To retheme, change the values in `@theme` (and the same names in `dark.css`); keep the
+contrast ratios above.
+
+## Layout, navigation and accessibility
+
+- `NavMenu` is the reusable header: a compact bar (brand + hamburger) below `md`, a horizontal nav from
+  `md` (`breakpoint="lg"` if your links do not fit at `md`). The hamburger button has
+  `aria-label` "Open menu"/"Close menu", `aria-expanded`, `aria-controls` and a 44x44 target; the
+  panel has 44px full-width rows, `aria-current="page"` on the active link and the user actions
+  (sign out) inside it. It closes on route change, Escape (focus returns to the button), outside
+  click/focus and when the viewport grows into the inline layout, and locks page scroll while open.
+  It only toggles classes (no `style` attributes), so it works with the strict CSP.
+- `ScrollRegion` wraps tables/wide content: a focusable `role="region"` with an `aria-label`.
+- `ButtonLink` is a link styled as a `Button` (shared classes in `button-styles.ts`).
+- The root layout renders a "Skip to main content" link; every page has a single `<main id="main">`.
+- A global `:focus-visible` outline (token `focus`) is the focus indicator; never add
+  `focus:outline-none` without a replacement. Interactive targets are at least 24x24 (buttons 44px high on
+  touch, 40px from `sm`). `prefers-reduced-motion` disables animations and transitions.
+- Layouts are single column on phones (no horizontal page scroll at 360px); check 360, 390 and 768.
+
 ## Architecture
 
 ```
@@ -103,7 +165,10 @@ src/
     passkeys.ts        WebAuthn ceremonies (login + registration)
     forms.ts           error/validation helpers, safe redirect
     navigation.ts      goto() for validated dynamic paths
-    components/        Alert, Button, Card, FormField, PasswordField, Pagination, AppShell, AuthShell
+    nav-menu.svelte.ts menu state + active-link helpers behind NavMenu (unit tested)
+    theme/dark.css     optional dark colour scheme (see Theme)
+    components/        Alert, Button, ButtonLink, Card, FormField, PasswordField, Pagination, ScrollRegion,
+                       NavMenu (responsive nav + hamburger), AppShell, AuthShell
       security/        TotpSection, PasskeySection, RecoveryCodes
       admin/           UserActions
   routes/

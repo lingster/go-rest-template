@@ -121,6 +121,32 @@ apple_team_id:
     {% if apple_team_id and not (apple_team_id | regex_search('^[A-Z0-9]{10}$')) %}Must be 10 uppercase letters/digits, e.g. ABCDE12345{% endif %}
 # --- end store release ---
 
+# --- optional features: webapp dark mode and Stripe billing ---
+# Stripe secrets are deliberately NOT questions: copier echoes every task command line and records answers,
+# so keys would leak to the terminal. With stripe=keys the script reads them from the environment instead.
+dark_mode:
+  type: bool
+  help: Does the webapp need a dark mode? (No = light only; the dark theme is removed)
+  default: false
+
+stripe:
+  type: str
+  help: Stripe billing? The code is always included and stays inert until Stripe keys are set
+  choices:
+    "none: no keys, billing stays off": none
+    "sandbox: create a Stripe test sandbox with the Stripe CLI (it must be claimed before payments work)": sandbox
+    "keys: use my existing Stripe test keys (export STRIPE_SECRET_KEY [and STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET] before running copier)": keys
+  default: none
+
+stripe_email:
+  type: str
+  help: Email to claim the new sandbox with (empty = git config user.email; unused when the Stripe CLI is logged in)
+  default: ""
+  when: "{{ stripe == 'sandbox' }}"
+  validator: >-
+    {% if stripe_email and not (stripe_email | regex_search('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')) %}Must be an email address{% endif %}
+# --- /optional features ---
+
 _tasks:
   - command:
       - python3
@@ -157,3 +183,10 @@ _tasks:
       - --apple-team-id
       - "{{ apple_team_id }}"
       # --- end store release ---
+      # optional features
+      - --dark-mode
+      - "{{ 'yes' if dark_mode else 'no' }}"
+      - --stripe
+      - "{{ stripe }}"
+      - --stripe-email
+      - "{{ stripe_email }}"

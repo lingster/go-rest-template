@@ -8,7 +8,7 @@
 <svelte:head><title>Dashboard</title></svelte:head>
 
 <h1 class="text-2xl font-bold">Welcome, {session.user?.name}</h1>
-<p class="mt-1 text-sm text-slate-500 dark:text-slate-400">{session.user?.email}</p>
+<p class="mt-1 text-sm text-muted">{session.user?.email}</p>
 
 <div class="mt-6 space-y-4">
 	{#if session.user && !session.user.totp_enabled && session.user.passkey_count === 0}

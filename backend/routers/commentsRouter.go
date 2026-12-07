@@ -187,6 +187,24 @@ func init() {
             Filters: nil,
             Params: nil})
 
+    beego.GlobalControllerRouter["github.com/lingster/go-rest-template/backend/controllers:BillingController"] = append(beego.GlobalControllerRouter["github.com/lingster/go-rest-template/backend/controllers:BillingController"],
+        beego.ControllerComments{
+            Method: "Checkout",
+            Router: `/checkout`,
+            AllowHTTPMethods: []string{"post"},
+            MethodParams: param.Make(),
+            Filters: nil,
+            Params: nil})
+
+    beego.GlobalControllerRouter["github.com/lingster/go-rest-template/backend/controllers:BillingController"] = append(beego.GlobalControllerRouter["github.com/lingster/go-rest-template/backend/controllers:BillingController"],
+        beego.ControllerComments{
+            Method: "Config",
+            Router: `/config`,
+            AllowHTTPMethods: []string{"get"},
+            MethodParams: param.Make(),
+            Filters: nil,
+            Params: nil})
+
     beego.GlobalControllerRouter["github.com/lingster/go-rest-template/backend/controllers:MeController"] = append(beego.GlobalControllerRouter["github.com/lingster/go-rest-template/backend/controllers:MeController"],
         beego.ControllerComments{
             Method: "Profile",
@@ -281,6 +299,15 @@ func init() {
         beego.ControllerComments{
             Method: "PasskeyRegisterFinish",
             Router: `/passkeys/register/finish`,
+            AllowHTTPMethods: []string{"post"},
+            MethodParams: param.Make(),
+            Filters: nil,
+            Params: nil})
+
+    beego.GlobalControllerRouter["github.com/lingster/go-rest-template/backend/controllers:WebhookController"] = append(beego.GlobalControllerRouter["github.com/lingster/go-rest-template/backend/controllers:WebhookController"],
+        beego.ControllerComments{
+            Method: "Stripe",
+            Router: `/stripe`,
             AllowHTTPMethods: []string{"post"},
             MethodParams: param.Make(),
             Filters: nil,
