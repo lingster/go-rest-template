@@ -42,7 +42,7 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   passkeys: ^2.23.1
   qr_flutter: ^4.1.0
-  local_auth: ^3.0.2
+  local_auth: ^3.0.4
   google_sign_in: ^7.2.0
 
 dev_dependencies:
